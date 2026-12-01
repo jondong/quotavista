@@ -535,7 +535,14 @@ export default function ConnectionsScreen() {
       if (ownsAttempt(connectionId, owner)) setLastError(null);
     } catch (error) {
       if (!ownsAttempt(connectionId, owner)) return;
-      attempts.current.delete(connectionId);
+      const attempt = attempts.current.get(connectionId);
+      if (attempt?.operation) {
+        // Admission succeeded; only the observer failed. Preserve the exact
+        // accepted operation so Check refresh status continues that job.
+        attempt.busy = false;
+      } else {
+        attempts.current.delete(connectionId);
+      }
       const message = errorMessage(error, t);
       setRefreshStatuses((current) => ({
         ...current,
