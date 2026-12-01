@@ -1,0 +1,32 @@
+{
+  "id": "p2-08-openrouter-connection-manual-refresh",
+  "name": "p2-08-openrouter-connection-manual-refresh",
+  "title": "P2-08 OpenRouter connection manual refresh",
+  "description": "Add an OpenRouter-only per-connection Refresh now action with honest operation status feedback on the Connections screen.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "jondong",
+  "assignee": "jondong",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "jondong/feat-openrouter-balance-reconciliation",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-29-phase-two-provider-validation",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "phase": "2",
+    "plan_id": "P2-08",
+    "depends_on": "10-29-p2-04-refresh-wiring",
+    "baseline.requirements": "0.9",
+    "baseline.architecture": "0.4"
+  }
+}

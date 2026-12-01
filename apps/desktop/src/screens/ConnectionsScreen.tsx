@@ -9,6 +9,7 @@ import {
 import { useI18n, type MessageKey } from "../i18n";
 import type {
   ConnectionList,
+  QueryHealthDto,
   CredentialKind,
   ErrorCode,
   LifecycleDto,
@@ -29,6 +30,22 @@ const LIFECYCLE_LABELS: Record<LifecycleDto, MessageKey> = {
   disabled: "connections.state.disabled",
   needs_credentials: "connections.state.needs_credentials",
   deletion_pending: "connections.state.deletion_pending",
+};
+
+const DATASET_HEALTH_LABELS: Record<
+  QueryHealthDto,
+  MessageKey
+> = {
+  not_queried: "connections.health.notQueried",
+  running: "connections.health.running",
+  success: "connections.health.success",
+  offline: "connections.health.offline",
+  timeout: "connections.health.timeout",
+  rate_limited: "connections.health.rateLimited",
+  authentication_required: "connections.health.authenticationRequired",
+  permission_required: "connections.health.permissionRequired",
+  invalid_response: "connections.health.invalidResponse",
+  local_storage_error: "connections.health.localStorageError",
 };
 
 const OPERATION_STATE_LABELS: Record<OperationDto["state"], MessageKey> = {
@@ -173,6 +190,39 @@ function OperationStatus({ operation }: { operation: OperationDto }) {
     </div>
   );
 }
+type RefreshStatus =
+  | { readonly kind: "submitting" }
+  | { readonly kind: "operation"; readonly operation: OperationDto }
+  | { readonly kind: "error"; readonly message: string };
+
+function RefreshOperationStatus({ status }: { status: RefreshStatus }) {
+  const { t } = useI18n();
+  if (status.kind === "submitting") {
+    return <p role="status" className="note">{t("connections.refresh.submitting")}</p>;
+  }
+  if (status.kind === "error") {
+    return <p role="alert" className="note">{status.message}</p>;
+  }
+
+  const { operation } = status;
+  const errorKey = operation.error ? ERROR_MESSAGES[operation.error.code] : undefined;
+  if (operation.state === "succeeded") {
+    return <p role="status" className="note">{t("connections.refresh.succeeded")}</p>;
+  }
+  if (operation.state === "failed" || operation.state === "cancelled") {
+    return (
+      <p role="alert" className="note">
+        {errorKey ? t(errorKey) : t("connections.refresh.failed")}
+        {operation.retryable ? ` ${t("connections.operation.nextAction.retry")}` : ""}
+      </p>
+    );
+  }
+  if (operation.error?.code === "rate_limited" && operation.retry_at) {
+    return <p role="status" className="note">{t("connections.refresh.cooldown")}</p>;
+  }
+  return <p role="status" className="note">{t("connections.refresh.queued")}</p>;
+}
+
 
 const EMPTY_DRAFT: CredentialDraft = {
   credential_kind: "api_key",
@@ -207,6 +257,9 @@ export default function ConnectionsScreen() {
   const [lastOperation, setLastOperation] = useState<OperationDto | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
 
+  const [refreshStatuses, setRefreshStatuses] = useState<Record<string, RefreshStatus>>({});
+  // A ref closes the same-tick gap before React applies the disabled state.
+  const refreshing = useRef(new Set<string>());
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => Promise<void>) | undefined;
@@ -282,6 +335,63 @@ export default function ConnectionsScreen() {
       setLastError(errorMessage(error, t));
     }
   };
+  const followRefreshOperation = async (
+    connectionId: string,
+    initial: OperationDto,
+  ): Promise<OperationDto> => {
+    let operation = initial;
+    // The backend advances an admitted refresh through get_operation. Keep the
+    // row guarded until a terminal result is known, but do not spin on a
+    // cooldown admission: its retry_at is an operator-facing stop condition.
+    for (let step = 0; step < 64; step += 1) {
+      if (
+        operation.state === "succeeded" ||
+        operation.state === "failed" ||
+        operation.state === "cancelled" ||
+        operation.retry_at
+      ) {
+        break;
+      }
+      operation = await ipc.getOperation(operation.operation_id);
+      setRefreshStatuses((current) => ({
+        ...current,
+        [connectionId]: { kind: "operation", operation },
+      }));
+    }
+    return operation;
+  };
+
+  const submitRefresh = async (connectionId: string): Promise<void> => {
+    if (refreshing.current.has(connectionId)) return;
+    refreshing.current.add(connectionId);
+    setRefreshStatuses((current) => ({ ...current, [connectionId]: { kind: "submitting" } }));
+    try {
+      const result = await ipc.refreshConnections({ selected: [connectionId] });
+      const operation = result.operations.find(
+        (candidate) => candidate.connection_id === connectionId,
+      );
+      setRefreshStatuses((current) => ({
+        ...current,
+        [connectionId]: operation
+          ? { kind: "operation", operation }
+          : { kind: "error", message: t("connections.refresh.failed") },
+      }));
+      if (operation) {
+        await followRefreshOperation(connectionId, operation);
+      }
+      setLastError(null);
+    } catch (error) {
+      const message = errorMessage(error, t);
+      setRefreshStatuses((current) => ({
+        ...current,
+        [connectionId]: { kind: "error", message },
+      }));
+      setLastError(message);
+    } finally {
+      refreshing.current.delete(connectionId);
+    }
+  };
+
 
   const submitAdd = async (): Promise<void> => {
     const alias = addAlias.trim();
@@ -419,6 +529,14 @@ export default function ConnectionsScreen() {
                 <td>{t(PROVIDER_LABELS[connection.provider])}</td>
                 <td>
                   {t(LIFECYCLE_LABELS[connection.lifecycle])}
+                  {connection.datasets.map((dataset) => (
+                    <p className="note" key={dataset.dataset_id}>
+                      {t("connections.health.label")}: {t(DATASET_HEALTH_LABELS[dataset.health])}.{" "}
+                      {dataset.last_success_at
+                        ? `${t("connections.lastSuccess.label")}: ${dataset.last_success_at}`
+                        : t("connections.lastSuccess.none")}
+                    </p>
+                  ))}
                   {connection.lifecycle === "needs_credentials" ? (
                     <p className="note">{t("connections.needsCredentials.note")}</p>
                   ) : null}
@@ -428,6 +546,28 @@ export default function ConnectionsScreen() {
                 </td>
                 <td>{connection.config_revision}</td>
                 <td className="connections-actions">
+                  {connection.provider === "openrouter" ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={
+                          connection.lifecycle !== "active" ||
+                          refreshStatuses[connection.connection_id]?.kind === "submitting"
+                        }
+                        aria-busy={
+                          refreshStatuses[connection.connection_id]?.kind === "submitting"
+                        }
+                        onClick={() => void submitRefresh(connection.connection_id)}
+                      >
+                        {t("connections.action.refresh")}
+                      </button>
+                      {refreshStatuses[connection.connection_id] ? (
+                        <RefreshOperationStatus
+                          status={refreshStatuses[connection.connection_id]}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     disabled={connection.lifecycle !== "active" && connection.lifecycle !== "needs_credentials"}
