@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend pre-development checklist and applicable renderer conventions"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Connections component, localization, and accessibility conventions"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Async IPC and renderer state ownership rules"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Typed IPC result and error handling rules"}

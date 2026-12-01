@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Required renderer verification and false-positive test avoidance"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Localization and accessibility acceptance checks"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Typed contract verification"}
