@@ -13,6 +13,7 @@ const CAPACITY = [
 
 const DETAIL_LABELS: Record<string, MessageKey> = {
   tokens: "overview.metric.tokens",
+  recorded_tokens: "overview.metric.recordedTokens",
   quota_remaining: "overview.metric.quotaRemaining",
   quota_consumed: "overview.metric.quotaConsumed",
   spend: "overview.metric.spend",
@@ -206,7 +207,9 @@ export default function OverviewScreen({ onConnections, onActivity }: { onConnec
                 <dl className="metric-list">
                   {overview.metrics.map((metric) => (
                     <div className="metric-row" key={`${metric.scope_id}-${metric.product_id}-${metric.metric_id}`}>
-                      <dt>{DETAIL_LABELS[metric.metric_id] ? t(DETAIL_LABELS[metric.metric_id]) : metric.metric_id}</dt>
+                      <dt>{metric.metric_id === "remaining" && metric.product_id === "key-budget"
+                        ? t("connections.dataset.keyBudget")
+                        : DETAIL_LABELS[metric.metric_id] ? t(DETAIL_LABELS[metric.metric_id]) : metric.metric_id}</dt>
                       <dd>
                         <MetricValue metric={metric} />
                         {metric.freshness === "stale" ? <> <span className="freshness-badge">{t("common.freshness.stale")}</span></> : null}

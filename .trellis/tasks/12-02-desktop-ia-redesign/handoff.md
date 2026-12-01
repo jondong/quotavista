@@ -6,6 +6,8 @@ The shell now has four destinations with distinct jobs: Overview for current cap
 
 The frozen base is `972b68e18dbafd7bcc39638d92824265d4ac7397`; its main ancestor is `7a754261185d16537ab44a9dfcc1acc95c0d17ee`. This is an unmerged frontend candidate. No provider client, backend, auth, generated contract, or dependencies changed. Dispatch ran on `traex/GPT-6.2-Sol` (runtime route confirmed; requested thinking level: high).
 
+The follow-up after independent QA is limited to the labels inside Overview’s **Data details**. A per-key remaining amount uses the existing **Key budget** label, not **Account balance**; recorded tokens use the existing translated **Recorded tokens in range** label. Capacity selection, stale/unavailable rendering, and refresh behavior are unchanged.
+
 ## Try this preview locally
 
 From the locked Mac handoff, browser QA used only an in-process mock IPC bridge, a fresh Chromium profile and a loopback Vite server. Browser fixtures can show an example OpenRouter balance; **the native synthetic OpenRouter demo does not produce an account balance at this base**, so the native card should say it is not available. Never enter real credentials or open an existing profile for testing. Neither artifact validates live provider reconciliation, Kimi live authorization, history backfill, alert delivery, or a platform release.
@@ -13,13 +15,13 @@ From the locked Mac handoff, browser QA used only an in-process mock IPC bridge,
 Run the isolated launcher after the Mac is unlocked; it uses a temporary home/data root, session-only credentials, no tray, a unique preview identifier and a sandbox blocking outbound IP:
 
 ```sh
-/bin/sh /tmp/qv-grouper-redesign.klFDsr/launch-isolated.sh
+/bin/sh /tmp/qv-grouper-ia-labels-r2.5BbaUU/launch-isolated-r2.sh
 ```
 
 Preview executable (Apple Silicon, unbundled debug):
 
 ```text
-/Users/jondong/projects/quotavista/.orca/workspaces/quotavista/grouper/target/debug/quotavista-desktop-ia-preview
+/Users/jondong/projects/quotavista/.orca/workspaces/quotavista/grouper/target/debug/quotavista-desktop-ia-preview-r2
 ```
 
 1. Overview: look for the synthetic marker, Kimi shared membership quota, and explicit OpenRouter account balance unavailability; compare the last-reading timestamp and the attention list. Follow **Manage connections**.
@@ -29,9 +31,9 @@ Preview executable (Apple Silicon, unbundled debug):
 
 ## Verification results
 
-- Frontend: 100 tests in eight suites; ESLint, TypeScript, bilingual parity (287 keys), Vite build, and `git diff --check` all passed. Comparing the change to the frozen base found no backend, manifest/lockfile, or generated IPC diff.
-- Chromium: checked 760 × 520, 960 × 640 and 1360 × 900 without page-wide horizontal overflow; checked light and dark schemes, keyboard skip and setup focus, all four screens, initial error, empty/partial/degraded states, last-good retention, session-only setup, one admission with the same refresh ID on retry, and Settings in both languages.
-- macOS: offline debug no-bundle build and `codesign -v` passed. Preview binary SHA-256: `1e309099beb5f0ab49c8c80e2140f52e6f69c89970d7fedb7b4646a1cd379388`. Ran the exact isolated launcher while locked: Tauri setup completed and a new SQLite DB under the temporary profile had exactly the two seeded synthetic providers. A separate sandbox probe denied outbound IP (`EPERM`). No native visual/window interaction was verified; the owner click-through and independent exact-version QA remain. Browser server, preview process, temporary native profile and preview singleton socket were cleaned.
+- The R2 handoff with the exact candidate commit, binary fingerprint, and verification results is at `/tmp/qv-grouper-ia-labels-r2.5BbaUU/HANDOFF.md`. The two synthetic browser rechecks and screenshots in the same directory cover the original defects in English and Simplified Chinese.
+- Earlier Chromium verification on the parent candidate covered all four screens at 760 × 520, 960 × 640, and 1360 × 900, including degraded states, last-good retention, keyboard focus, session-only setup, and same-ID refresh follow-up. The R2 browser recheck targets Overview Data details only.
+- macOS startup preflight is not native visual or interaction approval. Use only seeded demo rows; independent exact-SHA QA and the native click-through are separate from this handoff.
 ## Reproduce
 
 ```sh
@@ -42,9 +44,9 @@ npm run lint
 npm run typecheck
 npm run i18n:check
 npm run build
-CARGO_NET_OFFLINE=true npm run tauri -- build --debug --no-bundle --config '{"identifier":"com.quotavista.iapreviewgrouper"}'
-cp ../../target/debug/quotavista-desktop ../../target/debug/quotavista-desktop-ia-preview
-codesign -v ../../target/debug/quotavista-desktop-ia-preview
+CARGO_NET_OFFLINE=true npm run tauri -- build --debug --no-bundle --config '{"identifier":"com.quotavista.iapreviewgrouperr2"}'
+cp ../../target/debug/quotavista-desktop ../../target/debug/quotavista-desktop-ia-preview-r2
+codesign -v ../../target/debug/quotavista-desktop-ia-preview-r2
 ```
 
 Browser screenshots and the isolated fixture driver are in `/tmp/qv-grouper-redesign.klFDsr/`: `overview-degraded-960x640.png`, `overview-empty-760x520.png`, `activity-partial-960x640.png`, `connections-960x640.png`, `settings-zh-960x640.png`, and `overview-synthetic-dark-1360x900.png`. They are Chromium screenshots, not native evidence. The fixture driver is `browser-qa.mjs` and expects this worktree's Vite frontend at `127.0.0.1:18426`; use `npm run dev -- --host 127.0.0.1 --port 18426 --strictPort` and stop the server after testing. No server is needed for the native build.
