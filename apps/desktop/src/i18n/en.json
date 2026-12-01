@@ -190,6 +190,8 @@
   "connections.error.validation": "Check the entered values: an alias must be 1–80 characters and a credential non-empty without line breaks.",
   "connections.error.conflict": "Configuration changed; reload and retry.",
   "connections.error.needsCredentials": "This connection needs credentials before it can be used.",
+  "connections.error.authenticationRequired": "Authentication expired. Provide credentials to continue.",
+  "connections.error.permissionRequired": "This credential lacks the required permission. Update its permissions or provide an eligible credential.",
   "connections.error.secretStoreLocked": "The device credential store is locked.",
   "connections.error.secretStoreUnavailable": "The credential store is unavailable.",
   "connections.error.storageError": "Local storage failed; recorded data is untouched.",

@@ -579,6 +579,75 @@ describe("connections screen", () => {
     expect(await screen.findByText("Refresh completed successfully.")).not.toBeNull();
   });
 
+  it("hides refresh for every ineligible OpenRouter lifecycle", async () => {
+    const lifecycles: ConnectionRow["lifecycle"][] = [
+      "pending_setup",
+      "disabled",
+      "needs_credentials",
+      "deletion_pending",
+    ];
+    route({
+      list: () =>
+        listEnvelope(
+          lifecycles.map((lifecycle) => ({
+            ...ACTIVE,
+            connection_id: `openrouter-${lifecycle}`,
+            provider: "openrouter" as const,
+            alias: lifecycle,
+            lifecycle,
+          })),
+        ),
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+
+    await screen.findByText("pending_setup");
+    expect(screen.queryByRole("button", { name: "Refresh now" })).toBeNull();
+  });
+
+  it("uses the typed permission action instead of a generic retry", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    route({
+      list: () => listEnvelope([openrouter]),
+      mutation: (request) =>
+        envelope(request.command, {
+          operations: [
+            {
+              ...operationPayload("openrouter-work", "refresh", "failed"),
+              next_action: "provide_credentials",
+              retryable: false,
+              error: {
+                code: "permission_required",
+                retryable: false,
+                retry_at: null,
+                message: "synthetic permission failure",
+              },
+            },
+          ],
+        }),
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
+    expect(
+      await screen.findByText(/This credential lacks the required permission/u),
+    ).not.toBeNull();
+    expect(screen.getByText(/Provide credentials to continue/u)).not.toBeNull();
+    expect(screen.queryByText("This operation can be retried.")).toBeNull();
+  });
+
   it("follows a running refresh to its terminal status", async () => {
     const openrouter = {
       ...ACTIVE,
@@ -606,6 +675,115 @@ describe("connections screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
     expect(await screen.findByText("Refresh completed successfully.")).not.toBeNull();
     expect(mutations.some(({ command }) => command === "get_operation")).toBe(true);
+  });
+
+  it("stops after the observation budget and keeps a nonterminal row guarded", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    const mutations = route({
+      list: () => listEnvelope([openrouter]),
+      mutation: (request) =>
+        request.command === "refresh_connections"
+          ? envelope(request.command, {
+              operations: [operationPayload("openrouter-work", "refresh", "running")],
+            })
+          : request.command === "get_operation"
+            ? envelope(request.command, operationPayload("openrouter-work", "refresh", "running"))
+            : mutationResult(request.command),
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+
+    const button = await screen.findByRole("button", { name: "Refresh now" });
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(4);
+    });
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    expect(mutations.filter(({ command }) => command === "refresh_connections")).toHaveLength(1);
+    expect(screen.getByText(/accepted and pending/u)).not.toBeNull();
+  });
+
+  it("does not poll or update after unmount while admission is deferred", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    let settleRefresh: ((value: unknown) => void) | null = null;
+    const mutations = route({
+      list: () => listEnvelope([openrouter]),
+      mutation: (request) =>
+        request.command === "refresh_connections"
+          ? new Promise((resolve) => {
+              settleRefresh = resolve;
+            })
+          : mutationResult(request.command),
+    });
+    const view = render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
+    view.unmount();
+    (settleRefresh as ((value: unknown) => void) | null)?.(
+      envelope("refresh_connections", {
+        operations: [operationPayload("openrouter-work", "refresh", "running")],
+      }),
+    );
+    await Promise.resolve();
+    expect(mutations.some(({ command }) => command === "get_operation")).toBe(false);
+  });
+
+  it("stops polling when a change reload removes the row", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    let listCount = 0;
+    let settlePoll: ((value: unknown) => void) | null = null;
+    const mutations = route({
+      list: () => {
+        listCount += 1;
+        return listEnvelope(listCount === 1 ? [openrouter] : []);
+      },
+      mutation: (request) =>
+        request.command === "refresh_connections"
+          ? envelope(request.command, {
+              operations: [operationPayload("openrouter-work", "refresh", "running")],
+            })
+          : request.command === "get_operation"
+            ? new Promise((resolve) => {
+                settlePoll = resolve;
+              })
+            : mutationResult(request.command),
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
+    // Trigger a reload through an unrelated mutation while get_operation waits.
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+    await screen.findByText(/No connections yet/u);
+    (settlePoll as ((value: unknown) => void) | null)?.(
+      envelope("get_operation", operationPayload("openrouter-work", "refresh", "running")),
+    );
+    await Promise.resolve();
+    expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(1);
   });
 
   it("keeps prior row information on refresh failure and can recover", async () => {

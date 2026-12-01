@@ -74,6 +74,8 @@ const ERROR_MESSAGES: Partial<Record<ErrorCode, MessageKey>> = {
   validation: "connections.error.validation",
   conflict: "connections.error.conflict",
   needs_credentials: "connections.error.needsCredentials",
+  authentication_required: "connections.error.authenticationRequired",
+  permission_required: "connections.error.permissionRequired",
   secret_store_locked: "connections.error.secretStoreLocked",
   secret_store_unavailable: "connections.error.secretStoreUnavailable",
   storage_error: "connections.error.storageError",
@@ -206,6 +208,7 @@ function RefreshOperationStatus({ status }: { status: RefreshStatus }) {
 
   const { operation } = status;
   const errorKey = operation.error ? ERROR_MESSAGES[operation.error.code] : undefined;
+  const nextActionHint = NEXT_ACTION_HINTS[operation.next_action];
   if (operation.state === "succeeded") {
     return <p role="status" className="note">{t("connections.refresh.succeeded")}</p>;
   }
@@ -213,7 +216,9 @@ function RefreshOperationStatus({ status }: { status: RefreshStatus }) {
     return (
       <p role="alert" className="note">
         {errorKey ? t(errorKey) : t("connections.refresh.failed")}
-        {operation.retryable ? ` ${t("connections.operation.nextAction.retry")}` : ""}
+        {nextActionHint
+          ? ` ${t(nextActionHint)}`
+          : ""}
       </p>
     );
   }
@@ -260,7 +265,10 @@ export default function ConnectionsScreen() {
   const [refreshStatuses, setRefreshStatuses] = useState<Record<string, RefreshStatus>>({});
   // A ref closes the same-tick gap before React applies the disabled state.
   const refreshing = useRef(new Set<string>());
+  const mounted = useRef(true);
+  const visibleConnectionIds = useRef(new Set<string>());
   useEffect(() => {
+    const inFlightRefreshes = refreshing.current;
     let disposed = false;
     let unsubscribe: (() => Promise<void>) | undefined;
 
@@ -273,6 +281,9 @@ export default function ConnectionsScreen() {
         if (request !== generation.current) return;
         if (isObsoleteResponse(list.data_revision, revisionTracker.observed())) return;
         revisionTracker.observe(list.data_revision);
+        visibleConnectionIds.current = new Set(
+          list.connections.map((connection) => connection.connection_id),
+        );
         setConnections(list);
         setFailed(false);
       } catch {
@@ -302,6 +313,8 @@ export default function ConnectionsScreen() {
 
     return () => {
       disposed = true;
+      mounted.current = false;
+      inFlightRefreshes.clear();
       void unsubscribe?.();
     };
   }, []);
@@ -325,6 +338,9 @@ export default function ConnectionsScreen() {
           if (!isObsoleteResponse(list.data_revision, revisionTracker.observed())) {
             revisionTracker.observe(list.data_revision);
           }
+          visibleConnectionIds.current = new Set(
+            list.connections.map((connection) => connection.connection_id),
+          );
           setConnections(list);
           setFailed(false);
         }
@@ -335,6 +351,8 @@ export default function ConnectionsScreen() {
       setLastError(errorMessage(error, t));
     }
   };
+  const waitForNextRefreshObservation = (): Promise<void> =>
+    new Promise((resolve) => window.setTimeout(resolve, 100));
   const followRefreshOperation = async (
     connectionId: string,
     initial: OperationDto,
@@ -343,16 +361,24 @@ export default function ConnectionsScreen() {
     // The backend advances an admitted refresh through get_operation. Keep the
     // row guarded until a terminal result is known, but do not spin on a
     // cooldown admission: its retry_at is an operator-facing stop condition.
-    for (let step = 0; step < 64; step += 1) {
+    for (let step = 0; step < 4; step += 1) {
       if (
         operation.state === "succeeded" ||
         operation.state === "failed" ||
         operation.state === "cancelled" ||
-        operation.retry_at
+        (operation.retry_at && operation.error?.code === "rate_limited")
       ) {
         break;
       }
-      operation = await ipc.getOperation(operation.operation_id);
+      if (step > 0) await waitForNextRefreshObservation();
+      if (!mounted.current || !visibleConnectionIds.current.has(connectionId)) {
+        return operation;
+      }
+      const observed = await ipc.getOperation(operation.operation_id);
+      if (!mounted.current || !visibleConnectionIds.current.has(connectionId)) {
+        return operation;
+      }
+      operation = observed;
       setRefreshStatuses((current) => ({
         ...current,
         [connectionId]: { kind: "operation", operation },
@@ -365,6 +391,7 @@ export default function ConnectionsScreen() {
     if (refreshing.current.has(connectionId)) return;
     refreshing.current.add(connectionId);
     setRefreshStatuses((current) => ({ ...current, [connectionId]: { kind: "submitting" } }));
+    let retainGuard = false;
     try {
       const result = await ipc.refreshConnections({ selected: [connectionId] });
       const operation = result.operations.find(
@@ -377,10 +404,28 @@ export default function ConnectionsScreen() {
           : { kind: "error", message: t("connections.refresh.failed") },
       }));
       if (operation) {
-        await followRefreshOperation(connectionId, operation);
+        const final = await followRefreshOperation(connectionId, operation);
+        if (
+          mounted.current &&
+          visibleConnectionIds.current.has(connectionId) &&
+          final.state !== "succeeded" &&
+          final.state !== "failed" &&
+          final.state !== "cancelled" &&
+          !final.retry_at
+        ) {
+          retainGuard = true;
+          setRefreshStatuses((current) => ({
+            ...current,
+            [connectionId]: { kind: "operation", operation: final },
+          }));
+          return;
+        }
       }
-      setLastError(null);
+      if (mounted.current && visibleConnectionIds.current.has(connectionId)) {
+        setLastError(null);
+      }
     } catch (error) {
+      if (!mounted.current || !visibleConnectionIds.current.has(connectionId)) return;
       const message = errorMessage(error, t);
       setRefreshStatuses((current) => ({
         ...current,
@@ -388,7 +433,7 @@ export default function ConnectionsScreen() {
       }));
       setLastError(message);
     } finally {
-      refreshing.current.delete(connectionId);
+      if (!retainGuard) refreshing.current.delete(connectionId);
     }
   };
 
@@ -546,16 +591,13 @@ export default function ConnectionsScreen() {
                 </td>
                 <td>{connection.config_revision}</td>
                 <td className="connections-actions">
-                  {connection.provider === "openrouter" ? (
+                  {connection.provider === "openrouter" && connection.lifecycle === "active" ? (
                     <>
                       <button
                         type="button"
-                        disabled={
-                          connection.lifecycle !== "active" ||
-                          refreshStatuses[connection.connection_id]?.kind === "submitting"
-                        }
+                        disabled={refreshing.current.has(connection.connection_id)}
                         aria-busy={
-                          refreshStatuses[connection.connection_id]?.kind === "submitting"
+                          refreshing.current.has(connection.connection_id)
                         }
                         onClick={() => void submitRefresh(connection.connection_id)}
                       >

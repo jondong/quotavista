@@ -190,6 +190,8 @@
   "connections.error.validation": "请检查输入的值：别名需为 1–80 个字符，凭据需非空且不含换行。",
   "connections.error.conflict": "配置已变化；请重新加载后再试。",
   "connections.error.needsCredentials": "此连接需要先提供凭据才能使用。",
+  "connections.error.authenticationRequired": "身份验证已过期。请提供凭据以继续。",
+  "connections.error.permissionRequired": "此凭据缺少所需权限。请更新权限或提供符合要求的凭据。",
   "connections.error.secretStoreLocked": "设备凭据存储已锁定。",
   "connections.error.secretStoreUnavailable": "凭据存储不可用。",
   "connections.error.storageError": "本地存储失败；已记录数据未受影响。",
