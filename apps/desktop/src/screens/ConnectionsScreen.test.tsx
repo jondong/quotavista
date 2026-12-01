@@ -852,6 +852,58 @@ describe("connections screen", () => {
     await Promise.resolve();
     expect(mutations.some(({ command }) => command === "get_operation")).toBe(false);
   });
+  it("retains the admitted operation when its initial observation errors", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    let operationChecks = 0;
+    const mutations = route({
+      list: () => listEnvelope([openrouter]),
+      mutation: (request) => {
+        if (request.command === "refresh_connections") {
+          return envelope(request.command, {
+            operations: [
+              {
+                ...operationPayload("openrouter-work", "refresh", "running"),
+                operation_id: "op-original",
+              },
+            ],
+          });
+        }
+        if (request.command === "get_operation") {
+          operationChecks += 1;
+          expect(request.args?.operation_id).toBe("op-original");
+          return operationChecks === 1
+            ? errorPayload("storage_error", "synthetic observation storage failure")
+            : envelope(request.command, {
+                ...operationPayload("openrouter-work", "refresh", "succeeded"),
+                operation_id: "op-original",
+              });
+        }
+        return mutationResult(request.command);
+      },
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
+    await waitFor(() => {
+      expect(screen.getAllByText("Local storage failed; recorded data is untouched.")).toHaveLength(2);
+    });
+    const recheck = screen.getByRole("button", { name: "Check refresh status" });
+    expect(recheck.getAttribute("aria-busy")).toBe("false");
+    fireEvent.click(recheck);
+    expect(await screen.findByText("Refresh completed successfully.")).not.toBeNull();
+    expect(mutations.filter(({ command }) => command === "refresh_connections")).toHaveLength(1);
+    expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(2);
+  });
+
   it("ignores a deferred admission from a removed row after restoration starts a newer attempt", async () => {
     const openrouter = {
       ...ACTIVE,
