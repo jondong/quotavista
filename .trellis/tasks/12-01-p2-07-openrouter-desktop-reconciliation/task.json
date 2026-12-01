@@ -1,0 +1,28 @@
+{
+  "id": "p2-07-openrouter-desktop-reconciliation",
+  "name": "p2-07-openrouter-desktop-reconciliation",
+  "title": "P2-07 OpenRouter desktop balance reconciliation",
+  "description": "Prepare and preflight the isolated native desktop OpenRouter balance reconciliation procedure without credentials; leave operator-led live acceptance open.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "jondong",
+  "assignee": "jondong",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "jondong/p2-07-openrouter-desktop-2",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-29-phase-two-provider-validation",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "depends_on": "11-11-p2-06-live-evidence-docs"
+  }
+}
