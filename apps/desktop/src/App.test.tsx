@@ -309,7 +309,7 @@ describe("bilingual shell", () => {
     expect(await screen.findByRole("heading", { name: "Overview" })).not.toBeNull();
     // The synthetic-data banner marks all demo content as non-real.
     expect(screen.getByText(/Prototype demo/i).textContent).toContain("synthetic data only");
-    expect(await screen.findByText("Recorded tokens in range")).not.toBeNull();
+    expect(await screen.findByText("Available capacity")).not.toBeNull();
   });
 
   it("chooses zh-CN on first launch for an explicitly Simplified Chinese system locale", async () => {
@@ -318,7 +318,7 @@ describe("bilingual shell", () => {
     expect((await screen.findByRole("heading", { name: "概览" })).textContent).toContain("概览");
     expect(document.documentElement.lang).toBe("zh-CN");
     // Overview labels come from the zh-CN catalog, not the English source.
-    expect(await screen.findAllByText("范围内记录的 token")).not.toHaveLength(0);
+    expect(await screen.findAllByText("可用额度")).not.toHaveLength(0);
   });
 
   it("keeps English for a Traditional Chinese system locale", async () => {
@@ -390,8 +390,8 @@ describe("bilingual shell", () => {
     setNavigatorLanguages(["en-US"]);
     render(<App />);
 
-    // Statistics: pick a filter, then switch language from the header control.
-    fireEvent.click(screen.getByRole("button", { name: "Statistics" }));
+    // Activity: pick a filter, then switch language from the header control.
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
     await screen.findByText("2,469,135,780,247");
     const range = screen.getByLabelText("Date range") as HTMLSelectElement;
     fireEvent.change(range, { target: { value: "last30" } });
@@ -399,8 +399,8 @@ describe("bilingual shell", () => {
 
     fireEvent.change(headerLanguageSelect(), { target: { value: "zh-CN" } });
 
-    // Still on Statistics, filter preserved, labels localized.
-    expect(screen.getByRole("heading", { name: "统计" })).not.toBeNull();
+    // Still on Activity, filter preserved, labels localized.
+    expect(screen.getByRole("heading", { name: "用量记录" })).not.toBeNull();
     const zhRange = screen.getByLabelText("日期范围") as HTMLSelectElement;
     expect(zhRange.value).toBe("last30");
     expect(screen.getByRole("img", { name: "每日记录的 token 柱状图" })).not.toBeNull();
@@ -437,13 +437,13 @@ describe("bilingual shell", () => {
   it("renders unknown and unsupported values as text, never as zero", async () => {
     setNavigatorLanguages(["en-US"]);
     render(<App />);
-    await screen.findByText("1,234,567,890,123");
-    // The OpenRouter scope has no shared quota: explicit, not a zero.
-    expect(screen.getAllByText("not supported by this source")).not.toHaveLength(0);
-    // A missing current value is reported as unknown.
-    expect(screen.getAllByText(/unknown/).length).toBeGreaterThan(0);
-    // No quota value may collapse an unknown state to zero.
-    expect(screen.queryByText(/^0(\.0+)?$/)).toBeNull();
+    await screen.findByText("Available capacity");
+    const capacity = screen.getByRole("region", { name: "Available capacity" });
+    expect(capacity.textContent).toContain("Account balance");
+    expect(capacity.textContent).toContain("Not available");
+    expect(capacity.textContent).toMatch(/key budget and spend are separate/i);
+    expect(capacity.textContent).not.toContain("42.50 USD");
+    expect(screen.queryByText(/^0(\.0+)?( USD)?$/)).toBeNull();
   });
 
   it("shows the localized error foundation when the status read fails", async () => {
@@ -464,19 +464,34 @@ describe("bilingual shell", () => {
     statisticsFixture = EMPTY_STATISTICS_DATA;
     setNavigatorLanguages(["en-US"]);
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Statistics" }));
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
     expect(
-      await screen.findByText(/No recorded tokens in this range/i),
+      await screen.findByText(/No recorded usage in this range/i),
     ).not.toBeNull();
+  });
+
+  it("routes the empty Overview action to the real connection form and focuses its heading", async () => {
+    await routeInvoke(async (_cmd, args) => {
+      const { command } = args.request.command;
+      if (command === "list_connections") return envelope(command, { data_revision: "1", connections: [] });
+      if (command === "get_overview") return envelope(command, { ...OVERVIEW_DATA, metrics: [] });
+      return SETTINGS_ENVELOPE;
+    });
+    setNavigatorLanguages(["en-US"]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up a connection" }));
+    const heading = await screen.findByRole("heading", { name: "Add a connection" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(screen.getByRole("button", { name: "Connections" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("re-translates the overview labels after a language switch", async () => {
     setNavigatorLanguages(["en-US"]);
     render(<App />);
-    expect(await screen.findByText("Recorded tokens in range")).not.toBeNull();
+    expect(await screen.findByText("Available capacity")).not.toBeNull();
     fireEvent.change(headerLanguageSelect(), { target: { value: "zh-CN" } });
-    expect(await screen.findByText("范围内记录的 token")).not.toBeNull();
-    expect(screen.queryByText("Recorded tokens in range")).toBeNull();
+    expect(await screen.findByText("可用额度")).not.toBeNull();
+    expect(screen.queryByText("Available capacity")).toBeNull();
   });
 
   it("keeps system detection when the settings read fails", async () => {

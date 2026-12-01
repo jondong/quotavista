@@ -240,4 +240,29 @@ describe("OverviewScreen", () => {
     });
     expect(invoke).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps an exact account balance on a later read failure and orders credential issues before stale capacity", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const original = overviewEnvelope("1");
+    const balance = {
+      metric_id: "remaining", scope_id: "fixture-scope", product_id: null,
+      unit: { kind: "money", currency: "USD" }, value: "0.000000000000000001",
+      availability: "available", provenance: "synthetic", observed_at: "2026-10-21T09:00:00Z",
+      source_as_of: null, freshness: "stale", query_kind: "unvalidated", alert_eligible: false,
+      period: null, reason: null,
+    };
+    vi.mocked(invoke).mockImplementation(routeByCommand((command) => command === "get_overview"
+      ? { ...original, data: { ...original.data, data: { ...original.data.data, metrics: [balance] } } }
+      : { ...connectionsEnvelope("1"), data: { command: "list_connections", data: { data_revision: "1", connections: [
+          { connection_id: "or", alias: "Example OpenRouter", provider: "openrouter", lifecycle: "active", datasets: [] },
+          { connection_id: "kimi", alias: "Example Kimi", provider: "kimi", lifecycle: "needs_credentials", datasets: [] },
+        ] } } }));
+    renderScreen();
+    expect(await screen.findAllByText("0.000000000000000001 USD")).not.toBeNull();
+    expect(screen.getAllByRole("listitem")[0].textContent).toContain("Example Kimi");
+    vi.mocked(invoke).mockRejectedValue(new Error("fixture offline"));
+    await announce("2");
+    expect((await screen.findByRole("alert")).textContent).toContain("last successful result");
+    expect(screen.getAllByText("0.000000000000000001 USD")).not.toBeNull();
+  });
 });
