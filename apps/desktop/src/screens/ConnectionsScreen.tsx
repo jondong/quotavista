@@ -263,12 +263,62 @@ export default function ConnectionsScreen() {
   const [lastError, setLastError] = useState<string | null>(null);
 
   const [refreshStatuses, setRefreshStatuses] = useState<Record<string, RefreshStatus>>({});
-  // A ref closes the same-tick gap before React applies the disabled state.
-  const refreshing = useRef(new Set<string>());
-  const mounted = useRef(true);
+  type RefreshAttempt = {
+    readonly owner: number;
+    operation: OperationDto | null;
+    busy: boolean;
+  };
+  const attempts = useRef(new Map<string, RefreshAttempt>());
+  const nextAttemptOwner = useRef(0);
+  const mounted = useRef(false);
   const visibleConnectionIds = useRef(new Set<string>());
+  const observationTimers = useRef(
+    new Map<number, { timer: number; resolve: () => void }>(),
+  );
+  const reconcileRetainedAttempts = useRef<() => Promise<void>>(async () => {});
+
+  const cancelObservationTimer = (owner: number): void => {
+    const pending = observationTimers.current.get(owner);
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    observationTimers.current.delete(owner);
+    pending.resolve();
+  };
+
+  const ownsAttempt = (connectionId: string, owner: number): boolean =>
+    mounted.current &&
+    visibleConnectionIds.current.has(connectionId) &&
+    attempts.current.get(connectionId)?.owner === owner;
+
+  const invalidateMissingRows = (nextVisible: Set<string>): void => {
+    const removed: string[] = [];
+    for (const [connectionId, attempt] of attempts.current) {
+      if (nextVisible.has(connectionId)) continue;
+      cancelObservationTimer(attempt.owner);
+      attempts.current.delete(connectionId);
+      removed.push(connectionId);
+    }
+    visibleConnectionIds.current = nextVisible;
+    if (removed.length > 0) {
+      setRefreshStatuses((current) => {
+        const next = { ...current };
+        for (const connectionId of removed) delete next[connectionId];
+        return next;
+      });
+    }
+  };
+
+  const applyConnectionList = (list: ConnectionList): void => {
+    invalidateMissingRows(
+      new Set(list.connections.map((connection) => connection.connection_id)),
+    );
+    setConnections(list);
+    setFailed(false);
+  };
+
   useEffect(() => {
-    const inFlightRefreshes = refreshing.current;
+    const ownedAttempts = attempts.current;
+    mounted.current = true;
     let disposed = false;
     let unsubscribe: (() => Promise<void>) | undefined;
 
@@ -277,27 +327,26 @@ export default function ConnectionsScreen() {
       generation.current = request;
       try {
         const list = await ipc.listConnections();
-        if (disposed) return;
+        if (disposed || !mounted.current) return;
         if (request !== generation.current) return;
         if (isObsoleteResponse(list.data_revision, revisionTracker.observed())) return;
         revisionTracker.observe(list.data_revision);
-        visibleConnectionIds.current = new Set(
-          list.connections.map((connection) => connection.connection_id),
-        );
-        setConnections(list);
-        setFailed(false);
+        applyConnectionList(list);
       } catch {
-        if (disposed || request !== generation.current) return;
+        if (disposed || !mounted.current || request !== generation.current) return;
         setFailed(true);
       }
     };
 
-    // The listener is installed before the first read so no commit lands
-    // between them unnoticed.
+    // Install the listener before the first read. Each deduplicated change may
+    // reconcile a retained operation once; list reload alone cannot advance it.
     const start = async (): Promise<void> => {
       try {
         const dispose = await subscribeToChanges(revisionTracker, (_event, update) => {
-          if (update.kind === "apply" || update.kind === "gap") void load();
+          if (update.kind === "stale") return;
+          void load();
+
+          void reconcileRetainedAttempts.current();
         });
         if (disposed) {
           void dispose();
@@ -314,9 +363,15 @@ export default function ConnectionsScreen() {
     return () => {
       disposed = true;
       mounted.current = false;
-      inFlightRefreshes.clear();
+      for (const attempt of ownedAttempts.values()) {
+        cancelObservationTimer(attempt.owner);
+      }
+      ownedAttempts.clear();
+      visibleConnectionIds.current.clear();
       void unsubscribe?.();
     };
+    // All helpers above are render-local and this effect intentionally owns one mount lifecycle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const runAction = async (action: () => Promise<unknown>): Promise<void> => {
@@ -334,15 +389,11 @@ export default function ConnectionsScreen() {
       generation.current = request;
       try {
         const list = await ipc.listConnections();
-        if (request === generation.current) {
+        if (request === generation.current && mounted.current) {
           if (!isObsoleteResponse(list.data_revision, revisionTracker.observed())) {
             revisionTracker.observe(list.data_revision);
           }
-          visibleConnectionIds.current = new Set(
-            list.connections.map((connection) => connection.connection_id),
-          );
-          setConnections(list);
-          setFailed(false);
+          applyConnectionList(list);
         }
       } catch {
         // keep the previous view; the event channel will refresh it
@@ -351,89 +402,146 @@ export default function ConnectionsScreen() {
       setLastError(errorMessage(error, t));
     }
   };
-  const waitForNextRefreshObservation = (): Promise<void> =>
-    new Promise((resolve) => window.setTimeout(resolve, 100));
-  const followRefreshOperation = async (
+
+  const waitForNextRefreshObservation = (owner: number): Promise<void> =>
+    new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        observationTimers.current.delete(owner);
+        resolve();
+      }, 100);
+      observationTimers.current.set(owner, { timer, resolve });
+    });
+
+  const isTerminal = (operation: OperationDto): boolean =>
+    operation.state === "succeeded" ||
+    operation.state === "failed" ||
+    operation.state === "cancelled";
+
+  const publishObservedOperation = (
     connectionId: string,
-    initial: OperationDto,
-  ): Promise<OperationDto> => {
-    let operation = initial;
-    // The backend advances an admitted refresh through get_operation. Keep the
-    // row guarded until a terminal result is known, but do not spin on a
-    // cooldown admission: its retry_at is an operator-facing stop condition.
-    for (let step = 0; step < 4; step += 1) {
-      if (
-        operation.state === "succeeded" ||
-        operation.state === "failed" ||
-        operation.state === "cancelled" ||
-        (operation.retry_at && operation.error?.code === "rate_limited")
-      ) {
-        break;
-      }
-      if (step > 0) await waitForNextRefreshObservation();
-      if (!mounted.current || !visibleConnectionIds.current.has(connectionId)) {
-        return operation;
-      }
-      const observed = await ipc.getOperation(operation.operation_id);
-      if (!mounted.current || !visibleConnectionIds.current.has(connectionId)) {
-        return operation;
-      }
-      operation = observed;
-      setRefreshStatuses((current) => ({
-        ...current,
-        [connectionId]: { kind: "operation", operation },
-      }));
-    }
-    return operation;
+    owner: number,
+    operation: OperationDto,
+  ): boolean => {
+    if (!ownsAttempt(connectionId, owner)) return false;
+    const attempt = attempts.current.get(connectionId);
+    if (!attempt || attempt.owner !== owner) return false;
+    attempt.operation = operation;
+    setRefreshStatuses((current) => ({
+      ...current,
+      [connectionId]: { kind: "operation", operation },
+    }));
+    return true;
   };
 
-  const submitRefresh = async (connectionId: string): Promise<void> => {
-    if (refreshing.current.has(connectionId)) return;
-    refreshing.current.add(connectionId);
-    setRefreshStatuses((current) => ({ ...current, [connectionId]: { kind: "submitting" } }));
-    let retainGuard = false;
+  const finishObservation = (
+    connectionId: string,
+    owner: number,
+    operation: OperationDto,
+  ): void => {
+    if (!ownsAttempt(connectionId, owner)) return;
+    const attempt = attempts.current.get(connectionId);
+    if (!attempt || attempt.owner !== owner) return;
+    if (isTerminal(operation) || operation.retry_at) {
+      attempts.current.delete(connectionId);
+    } else {
+      attempt.busy = false;
+    }
+    // Make the busy/check-status label reflect the ref mutation.
+    setRefreshStatuses((current) => ({ ...current }));
+  };
+
+  const observeOperation = async (
+    connectionId: string,
+    owner: number,
+    initial: OperationDto,
+    budget: number,
+  ): Promise<void> => {
+    let operation = initial;
+    for (let step = 0; step < budget; step += 1) {
+      if (isTerminal(operation) || operation.retry_at) break;
+      if (step > 0) {
+        await waitForNextRefreshObservation(owner);
+        if (!ownsAttempt(connectionId, owner)) return;
+      }
+      if (!ownsAttempt(connectionId, owner)) return;
+      const observed = await ipc.getOperation(operation.operation_id);
+      if (!ownsAttempt(connectionId, owner)) return;
+      operation = observed;
+      if (!publishObservedOperation(connectionId, owner, operation)) return;
+    }
+    finishObservation(connectionId, owner, operation);
+  };
+
+  const recheckRefresh = async (connectionId: string): Promise<void> => {
+    const attempt = attempts.current.get(connectionId);
+    if (!attempt || attempt.busy || !attempt.operation) return;
+    attempt.busy = true;
+    setRefreshStatuses((current) => ({ ...current }));
     try {
-      const result = await ipc.refreshConnections({ selected: [connectionId] });
-      const operation = result.operations.find(
-        (candidate) => candidate.connection_id === connectionId,
-      );
-      setRefreshStatuses((current) => ({
-        ...current,
-        [connectionId]: operation
-          ? { kind: "operation", operation }
-          : { kind: "error", message: t("connections.refresh.failed") },
-      }));
-      if (operation) {
-        const final = await followRefreshOperation(connectionId, operation);
-        if (
-          mounted.current &&
-          visibleConnectionIds.current.has(connectionId) &&
-          final.state !== "succeeded" &&
-          final.state !== "failed" &&
-          final.state !== "cancelled" &&
-          !final.retry_at
-        ) {
-          retainGuard = true;
-          setRefreshStatuses((current) => ({
-            ...current,
-            [connectionId]: { kind: "operation", operation: final },
-          }));
-          return;
-        }
-      }
-      if (mounted.current && visibleConnectionIds.current.has(connectionId)) {
-        setLastError(null);
-      }
+      await observeOperation(connectionId, attempt.owner, attempt.operation, 1);
+      if (ownsAttempt(connectionId, attempt.owner)) setLastError(null);
     } catch (error) {
-      if (!mounted.current || !visibleConnectionIds.current.has(connectionId)) return;
+      if (!ownsAttempt(connectionId, attempt.owner)) return;
+      attempt.busy = false;
       const message = errorMessage(error, t);
       setRefreshStatuses((current) => ({
         ...current,
         [connectionId]: { kind: "error", message },
       }));
       setLastError(message);
-    } finally {
-      if (!retainGuard) refreshing.current.delete(connectionId);
+    }
+  };
+
+  reconcileRetainedAttempts.current = async (): Promise<void> => {
+    const retained = [...attempts.current.entries()].filter(
+      ([, attempt]) => !attempt.busy && attempt.operation && !isTerminal(attempt.operation),
+    );
+
+    await Promise.all(retained.map(([connectionId]) => recheckRefresh(connectionId)));
+  };
+
+  const submitRefresh = async (connectionId: string): Promise<void> => {
+    if (attempts.current.has(connectionId)) return;
+    const owner = nextAttemptOwner.current + 1;
+    nextAttemptOwner.current = owner;
+    attempts.current.set(connectionId, { owner, operation: null, busy: true });
+    setRefreshStatuses((current) => ({
+      ...current,
+      [connectionId]: { kind: "submitting" },
+    }));
+    try {
+      const result = await ipc.refreshConnections({ selected: [connectionId] });
+      if (!ownsAttempt(connectionId, owner)) return;
+      const operation = result.operations.find(
+        (candidate) => candidate.connection_id === connectionId,
+      );
+      if (!operation) {
+        attempts.current.delete(connectionId);
+        setRefreshStatuses((current) => ({
+          ...current,
+          [connectionId]: { kind: "error", message: t("connections.refresh.failed") },
+        }));
+        return;
+      }
+      const attempt = attempts.current.get(connectionId);
+      if (!attempt || attempt.owner !== owner) return;
+      attempt.operation = operation;
+      if (!publishObservedOperation(connectionId, owner, operation)) return;
+      if (isTerminal(operation) || operation.retry_at) {
+        finishObservation(connectionId, owner, operation);
+      } else {
+        await observeOperation(connectionId, owner, operation, 4);
+      }
+      if (ownsAttempt(connectionId, owner)) setLastError(null);
+    } catch (error) {
+      if (!ownsAttempt(connectionId, owner)) return;
+      attempts.current.delete(connectionId);
+      const message = errorMessage(error, t);
+      setRefreshStatuses((current) => ({
+        ...current,
+        [connectionId]: { kind: "error", message },
+      }));
+      setLastError(message);
     }
   };
 
@@ -595,13 +703,18 @@ export default function ConnectionsScreen() {
                     <>
                       <button
                         type="button"
-                        disabled={refreshing.current.has(connection.connection_id)}
+                        disabled={attempts.current.get(connection.connection_id)?.busy ?? false}
                         aria-busy={
-                          refreshing.current.has(connection.connection_id)
+                          attempts.current.get(connection.connection_id)?.busy ?? false
                         }
-                        onClick={() => void submitRefresh(connection.connection_id)}
+                        onClick={() => {
+                          const attempt = attempts.current.get(connection.connection_id);
+                          void (attempt ? recheckRefresh(connection.connection_id) : submitRefresh(connection.connection_id));
+                        }}
                       >
-                        {t("connections.action.refresh")}
+                        {attempts.current.has(connection.connection_id)
+                          ? t("connections.action.checkRefresh")
+                          : t("connections.action.refresh")}
                       </button>
                       {refreshStatuses[connection.connection_id] ? (
                         <RefreshOperationStatus
