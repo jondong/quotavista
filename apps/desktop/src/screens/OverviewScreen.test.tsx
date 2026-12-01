@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { revisionTracker } from "../ipc";
@@ -264,5 +264,38 @@ describe("OverviewScreen", () => {
     await announce("2");
     expect((await screen.findByRole("alert")).textContent).toContain("last successful result");
     expect(screen.getAllByText("0.000000000000000001 USD")).not.toBeNull();
+  });
+
+  it.each([
+    { locale: "en", balance: "Account balance", unavailable: "Not available", details: "Data details", budget: "Key budget", tokens: "Recorded tokens in range" },
+    { locale: "zh-CN", balance: "账户余额", unavailable: "不可用", details: "数据详情", budget: "密钥预算", tokens: "范围内记录的 token" },
+  ])("distinguishes a per-key budget from an unavailable account balance and localizes recorded tokens in $locale", async ({ locale, balance, unavailable, details, budget, tokens }) => {
+    const languages = vi.spyOn(window.navigator, "languages", "get").mockReturnValue([locale]);
+    const { invoke } = await import("@tauri-apps/api/core");
+    const keyBudget = {
+      metric_id: "remaining", scope_id: "fixture-openrouter-key", product_id: "key-budget",
+      unit: { kind: "money", currency: "USD" }, value: "999",
+      availability: "available", provenance: "synthetic", observed_at: "2026-10-21T09:00:00Z",
+      source_as_of: null, freshness: "current", query_kind: "unvalidated", alert_eligible: false,
+      period: null, reason: null,
+    };
+    const recordedTokens = { ...keyBudget, metric_id: "recorded_tokens", unit: { kind: "tokens" }, value: "1284267" };
+    const overview = overviewEnvelope("1");
+    vi.mocked(invoke).mockImplementation(routeByCommand((command) => command === "get_overview"
+      ? { ...overview, data: { ...overview.data, data: { ...overview.data.data, metrics: [keyBudget, recordedTokens] } } }
+      : { ...connectionsEnvelope("1"), data: { command: "list_connections", data: { data_revision: "1", connections: [
+          { connection_id: "or", alias: "Example OpenRouter", provider: "openrouter", lifecycle: "active", datasets: [] },
+        ] } } }));
+    renderScreen();
+    languages.mockRestore();
+
+    const card = (await screen.findByRole("heading", { name: balance })).closest("article");
+    expect(card?.textContent).toContain(unavailable);
+    expect(card?.textContent).not.toContain("999");
+    fireEvent.click(screen.getByText(details));
+    expect(screen.getByText(budget, { selector: "dt" }).nextElementSibling?.textContent).toContain("999 USD");
+    expect(screen.queryByText(balance, { selector: "dt" })).toBeNull();
+    expect(screen.getByText(tokens, { selector: "dt" }).nextElementSibling?.textContent).toContain("1,284,267");
+    expect(screen.queryByText("recorded_tokens")).toBeNull();
   });
 });
