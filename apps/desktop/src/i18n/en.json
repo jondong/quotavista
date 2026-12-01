@@ -156,6 +156,7 @@
   "connections.add.note": "Simulation only: the credential is stored locally and no provider validation occurs.",
   "connections.actions.heading": "Actions",
   "connections.action.refresh": "Refresh now",
+  "connections.action.checkRefresh": "Check refresh status",
   "connections.refresh.submitting": "Submitting refresh request…",
   "connections.refresh.queued": "Refresh accepted and pending; updated data is not confirmed yet.",
   "connections.refresh.cooldown": "Refresh is blocked by the provider cooldown. Retry after the cooldown.",

@@ -1,16 +1,22 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, beforeEach, afterEach, expect, it, vi } from "vitest";
 import ConnectionsScreen from "./ConnectionsScreen";
 import { I18nProvider, useI18n } from "../i18n";
+import { revisionTracker } from "../ipc";
 
 const invoke = vi.hoisted(() => vi.fn());
 
+const eventHandlers = vi.hoisted(() => new Set<(event: { payload: unknown }) => void>());
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invoke,
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => async () => {}),
+  listen: vi.fn(async (_name: string, handler: (event: { payload: unknown }) => void) => {
+    eventHandlers.add(handler);
+    return async () => eventHandlers.delete(handler);
+  }),
 }));
 
 type ConnectionRow = {
@@ -137,6 +143,8 @@ function LocaleSwitchButton() {
 describe("connections screen", () => {
   beforeEach(() => {
     invoke.mockReset();
+    eventHandlers.clear();
+    revisionTracker.reset("0");
     window.localStorage.clear();
     vi.spyOn(Storage.prototype, "setItem");
   });
@@ -145,6 +153,7 @@ describe("connections screen", () => {
     cleanup();
     vi.restoreAllMocks();
   });
+
 
   it("renders the connection list over IPC with lifecycle and revision", async () => {
     route();
@@ -677,7 +686,7 @@ describe("connections screen", () => {
     expect(mutations.some(({ command }) => command === "get_operation")).toBe(true);
   });
 
-  it("stops after the observation budget and keeps a nonterminal row guarded", async () => {
+  it("rechecks the exact operation after the foreground budget without re-admission", async () => {
     const openrouter = {
       ...ACTIVE,
       connection_id: "openrouter-work",
@@ -692,7 +701,16 @@ describe("connections screen", () => {
               operations: [operationPayload("openrouter-work", "refresh", "running")],
             })
           : request.command === "get_operation"
-            ? envelope(request.command, operationPayload("openrouter-work", "refresh", "running"))
+            ? envelope(
+                request.command,
+                operationPayload(
+                  "openrouter-work",
+                  "refresh",
+                  mutations.filter(({ command }) => command === "get_operation").length >= 4
+                    ? "succeeded"
+                    : "running",
+                ),
+              )
             : mutationResult(request.command),
     });
     render(
@@ -706,11 +724,101 @@ describe("connections screen", () => {
     await waitFor(() => {
       expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(4);
     });
-    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("false");
+    expect(button.textContent).toBe("Check refresh status");
     fireEvent.click(button);
     expect(mutations.filter(({ command }) => command === "refresh_connections")).toHaveLength(1);
-    expect(screen.getByText(/accepted and pending/u)).not.toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText("Refresh completed successfully.")).not.toBeNull();
+    });
+    expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(5);
   });
+  it("reconciles a retained operation once from a deduplicated change event", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    let polls = 0;
+    const mutations = route({
+      list: () => listEnvelope([openrouter], String(polls > 4 ? 2 : 1)),
+      mutation: (request) => {
+        if (request.command === "refresh_connections") {
+          return envelope(request.command, {
+            operations: [operationPayload("openrouter-work", "refresh", "running")],
+          });
+        }
+        if (request.command === "get_operation") {
+          polls += 1;
+          return envelope(
+            request.command,
+            operationPayload("openrouter-work", "refresh", polls > 4 ? "succeeded" : "running"),
+          );
+        }
+        return mutationResult(request.command);
+      },
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(eventHandlers.size).toBe(1));
+    const button = await screen.findByRole("button", { name: "Refresh now" });
+    fireEvent.click(button);
+    await screen.findByRole("button", { name: "Check refresh status" });
+    await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("false"));
+    eventHandlers.values().next().value?.({ payload: {
+      data_revision: "999",
+      affected_connection_ids: ["openrouter-work"],
+      affected_scope_ids: [],
+    } });
+    eventHandlers.values().next().value?.({ payload: {
+      data_revision: "999",
+      affected_connection_ids: ["openrouter-work"],
+      affected_scope_ids: [],
+    } });
+    await waitFor(() => {
+      expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(5);
+    });
+    expect(await screen.findByText("Refresh completed successfully.")).not.toBeNull();
+    expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Refresh now" })).not.toBeNull();
+  });
+
+  it("follows a running refresh to terminal under StrictMode replay", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    const mutations = route({
+      list: () => listEnvelope([openrouter]),
+      mutation: (request) =>
+        request.command === "refresh_connections"
+          ? envelope(request.command, {
+              operations: [operationPayload("openrouter-work", "refresh", "running")],
+            })
+          : request.command === "get_operation"
+            ? envelope(request.command, operationPayload("openrouter-work", "refresh", "succeeded"))
+            : mutationResult(request.command),
+    });
+    render(
+      <StrictMode>
+        <I18nProvider>
+          <ConnectionsScreen />
+        </I18nProvider>
+      </StrictMode>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByText("Refresh completed successfully.")).not.toBeNull();
+    expect(mutations.filter(({ command }) => command === "get_operation")).toHaveLength(1);
+  });
+
 
   it("does not poll or update after unmount while admission is deferred", async () => {
     const openrouter = {
@@ -744,6 +852,77 @@ describe("connections screen", () => {
     await Promise.resolve();
     expect(mutations.some(({ command }) => command === "get_operation")).toBe(false);
   });
+  it("ignores a deferred admission from a removed row after restoration starts a newer attempt", async () => {
+    const openrouter = {
+      ...ACTIVE,
+      connection_id: "openrouter-work",
+      provider: "openrouter" as const,
+      alias: "Work OpenRouter",
+    };
+    let listCount = 0;
+    let refreshCount = 0;
+    let settleOldAdmission: ((value: unknown) => void) | null = null;
+    let settleNewPoll: ((value: unknown) => void) | null = null;
+    route({
+      list: () => {
+        listCount += 1;
+        return listEnvelope(
+          listCount === 2 ? [] : [openrouter],
+          listCount >= 3 ? "1000" : "1",
+        );
+      },
+      mutation: (request) => {
+        if (request.command === "refresh_connections") {
+          refreshCount += 1;
+          if (refreshCount === 1) {
+            return new Promise((resolve) => {
+              settleOldAdmission = resolve;
+            });
+          }
+          return envelope(request.command, {
+            operations: [operationPayload("openrouter-work", "refresh-new", "running")],
+          });
+        }
+        if (request.command === "get_operation") {
+          return new Promise((resolve) => {
+            settleNewPoll = resolve;
+          });
+        }
+        return mutationResult(request.command);
+      },
+    });
+    render(
+      <I18nProvider>
+        <ConnectionsScreen />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(eventHandlers.size).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+    await screen.findByText(/No connections yet/u);
+    revisionTracker.reset("0");
+    eventHandlers.values().next().value?.({ payload: {
+      data_revision: "999",
+      affected_connection_ids: ["openrouter-work"],
+      affected_scope_ids: [],
+    } });
+    const restored = await screen.findByRole("button", { name: "Refresh now" });
+    fireEvent.click(restored);
+    await screen.findByRole("button", { name: "Check refresh status" });
+    (settleOldAdmission as ((value: unknown) => void) | null)?.(
+      envelope("refresh_connections", {
+        operations: [operationPayload("openrouter-work", "refresh-old", "succeeded")],
+      }),
+    );
+    await Promise.resolve();
+    expect(screen.queryByText("Refresh completed successfully.")).toBeNull();
+    expect(screen.getByText(/accepted and pending/u)).not.toBeNull();
+    (settleNewPoll as ((value: unknown) => void) | null)?.(
+      envelope("get_operation", operationPayload("openrouter-work", "refresh-new", "succeeded")),
+    );
+    expect(await screen.findByText("Refresh completed successfully.")).not.toBeNull();
+  });
+
 
   it("stops polling when a change reload removes the row", async () => {
     const openrouter = {

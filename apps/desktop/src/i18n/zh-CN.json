@@ -156,6 +156,7 @@
   "connections.add.note": "仅为模拟：凭据保存在本地，不会进行服务商校验。",
   "connections.actions.heading": "操作",
   "connections.action.refresh": "立即刷新",
+  "connections.action.checkRefresh": "检查刷新状态",
   "connections.refresh.submitting": "正在提交刷新请求…",
   "connections.refresh.queued": "刷新请求已受理并等待执行；尚未确认数据已更新。",
   "connections.refresh.cooldown": "刷新受服务商冷却限制。请在冷却结束后重试。",
