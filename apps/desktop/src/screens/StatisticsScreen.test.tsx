@@ -176,6 +176,17 @@ describe("StatisticsScreen", () => {
     expect(description?.textContent).toContain("2026-10-16: 1,234,567,890,124");
   });
 
+  it("keeps an observed zero distinct from no recorded usage", async () => {
+    fixture = statisticsData({
+      totals: [metric({ value: "0", availability: "available", reason: null })],
+      series: [point("0", "2026-10-15T00:00:00Z", "2026-10-16T00:00:00Z")],
+    });
+    renderScreen();
+    expect(await screen.findByText("0")).not.toBeNull();
+    expect(document.getElementById("statistics-chart-description-0")?.textContent).toContain("2026-10-15: 0");
+    expect(screen.queryByText(/No recorded usage in this range/)).toBeNull();
+  });
+
   it("shows the explicit range dates, zone, and provisional marker", async () => {
     // last7 is today-6 through today. Freeze UTC so this assertion does not
     // follow the wall clock; Date only, so waitFor still uses real timers.
@@ -277,6 +288,23 @@ describe("StatisticsScreen", () => {
     // The failure note appears but the last good view stays on screen.
     expect(await screen.findByRole("alert")).not.toBeNull();
     expect(screen.getByText("2,469,135,780,247")).not.toBeNull();
+  });
+
+  it("never relabels a last-good result with a filter that failed or is invalid", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T09:00:00Z"));
+    const { invoke } = await import("@tauri-apps/api/core");
+    renderScreen();
+    const previousRange = "Range: 2026-10-15 – 2026-10-21 · zone UTC · Day";
+    await screen.findByText(previousRange);
+    vi.mocked(invoke).mockRejectedValue(new Error("fixture offline"));
+    fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "today" } });
+    expect((await screen.findByRole("alert")).textContent).toContain("previous result");
+    expect(screen.getByText(previousRange)).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
+    fireEvent.change(screen.getByLabelText(/Custom range end date/), { target: { value: "2026-10-01" } });
+    expect(screen.getByText(/start must be on or before the end/)).not.toBeNull();
+    expect(screen.getByText(previousRange)).not.toBeNull();
   });
 
   it("reveals explicit custom date inputs with a future-date ceiling", async () => {

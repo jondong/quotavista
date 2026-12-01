@@ -1,0 +1,30 @@
+{
+  "id": "desktop-ia-redesign",
+  "name": "desktop-ia-redesign",
+  "title": "Desktop monitoring information architecture and UI",
+  "description": "Reframe the desktop around remaining capacity, data trust, and next action without changing provider contracts.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "jondong",
+  "assignee": "jondong",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "jondong/feat-desktop-ia-redesign",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-29-phase-two-provider-validation",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "phase": "2",
+    "frozen_base": "972b68e18dbafd7bcc39638d92824265d4ac7397",
+    "route": "traex/GPT-6.2-Sol"
+  }
+}

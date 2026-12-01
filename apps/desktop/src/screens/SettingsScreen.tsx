@@ -132,93 +132,94 @@ export default function SettingsScreen() {
   };
 
   return (
-    <section className="panel" aria-labelledby="settings-heading">
-      <h2 id="settings-heading">{t("settings.heading")}</h2>
-
-      <section className="subsection">
-      <h3>{t("settings.language.label")}</h3>
-      <div className="language-control">
-        <LanguageSelect idPrefix="settings" />
-        <p className="note">{t("settings.language.hint")}</p>
+    <section className="panel workspace-page" aria-labelledby="settings-heading">
+      <div className="page-heading">
+        <div><h2 id="settings-heading">{t("settings.heading")}</h2><p className="note">{t("settings.intro")}</p></div>
       </div>
+      <section className="section-card settings-group">
+        <h3>{t("settings.sections.display")}</h3>
+        <div className="language-control">
+          <LanguageSelect idPrefix="settings" />
+          <p className="note">{t("settings.language.hint")}</p>
+        </div>
       </section>
+      <h3 className="section-label settings-section-label">{t("settings.sections.saved")}</h3>
+      <div className="settings-grid">
+        <section className="section-card settings-group">
+          <h3>{t("settings.reporting.heading")}</h3>
+          <div className="form-field">
+            <label htmlFor="settings-zone">{t("settings.reporting.zone")}</label>
+            <input
+              id="settings-zone"
+              type="text"
+              value={drafts.zone}
+              onChange={(event) => setDrafts({ ...drafts, zone: event.target.value })}
+            />
+            <p className="note">{t("settings.reporting.zone.hint")}</p>
+          </div>
+          <div className="form-field">
+            <label htmlFor="settings-currency">{t("settings.reporting.currency")}</label>
+            <input
+              id="settings-currency"
+              type="text"
+              value={drafts.currency}
+              onChange={(event) => setDrafts({ ...drafts, currency: event.target.value })}
+            />
+            <p className="note">{t("settings.reporting.currency.hint")}</p>
+          </div>
+          <p className="note">{t("settings.reporting.note")}</p>
+        </section>
+        <section className="section-card settings-group">
+          <h3>{t("settings.polling.heading")}</h3>
+          <div className="form-field">
+            <label htmlFor="settings-polling">{t("settings.polling.label")}</label>
+            <select
+              id="settings-polling"
+              value={drafts.polling}
+              onChange={(event) =>
+                setDrafts({ ...drafts, polling: event.target.value as Polling })
+              }
+            >
+              {POLLING_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {t(POLLING_LABELS[option])}
+                </option>
+              ))}
+            </select>
+            <p className="note">{t("settings.polling.note")}</p>
+          </div>
+        </section>
 
-      <section className="subsection">
-      <h3>{t("settings.reporting.heading")}</h3>
-      <div>
-        <label htmlFor="settings-zone">{t("settings.reporting.zone")}</label>
-        <input
-          id="settings-zone"
-          type="text"
-          value={drafts.zone}
-          onChange={(event) => setDrafts({ ...drafts, zone: event.target.value })}
-        />
-        <p className="note">{t("settings.reporting.zone.hint")}</p>
+        <section className="section-card settings-group">
+          <h3>{t("settings.thresholds.heading")}</h3>
+          <div className="form-field">
+            <label htmlFor="settings-quota-threshold">{t("settings.thresholds.quota")}</label>
+            <input
+              id="settings-quota-threshold"
+              type="text"
+              value={drafts.quotaThreshold}
+              onChange={(event) =>
+                setDrafts({ ...drafts, quotaThreshold: event.target.value })
+              }
+            />
+            <p className="note">{t("settings.thresholds.quota.hint")}</p>
+          </div>
+          <div className="form-field">
+            <label htmlFor="settings-balance-threshold">{t("settings.thresholds.balance")}</label>
+            <input
+              id="settings-balance-threshold"
+              type="text"
+              value={drafts.balanceThreshold}
+              onChange={(event) =>
+                setDrafts({ ...drafts, balanceThreshold: event.target.value })
+              }
+            />
+            <p className="note">{t("settings.thresholds.balance.hint")}</p>
+          </div>
+          <p className="note">{t("settings.thresholds.note")}</p>
+        </section>
       </div>
-      <div>
-        <label htmlFor="settings-currency">{t("settings.reporting.currency")}</label>
-        <input
-          id="settings-currency"
-          type="text"
-          value={drafts.currency}
-          onChange={(event) => setDrafts({ ...drafts, currency: event.target.value })}
-        />
-        <p className="note">{t("settings.reporting.currency.hint")}</p>
-      </div>
-      <p className="note">{t("settings.reporting.note")}</p>
-
-      </section>
-      <section className="subsection">
-      <h3>{t("settings.polling.heading")}</h3>
-      <div>
-        <label htmlFor="settings-polling">{t("settings.polling.label")}</label>
-        <select
-          id="settings-polling"
-          value={drafts.polling}
-          onChange={(event) =>
-            setDrafts({ ...drafts, polling: event.target.value as Polling })
-          }
-        >
-          {POLLING_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {t(POLLING_LABELS[option])}
-            </option>
-          ))}
-        </select>
-        <p className="note">{t("settings.polling.note")}</p>
-      </div>
-      </section>
-
-      <section className="subsection">
-      <h3>{t("settings.thresholds.heading")}</h3>
-      <div>
-        <label htmlFor="settings-quota-threshold">{t("settings.thresholds.quota")}</label>
-        <input
-          id="settings-quota-threshold"
-          type="text"
-          value={drafts.quotaThreshold}
-          onChange={(event) =>
-            setDrafts({ ...drafts, quotaThreshold: event.target.value })
-          }
-        />
-        <p className="note">{t("settings.thresholds.quota.hint")}</p>
-      </div>
-      <div>
-        <label htmlFor="settings-balance-threshold">{t("settings.thresholds.balance")}</label>
-        <input
-          id="settings-balance-threshold"
-          type="text"
-          value={drafts.balanceThreshold}
-          onChange={(event) =>
-            setDrafts({ ...drafts, balanceThreshold: event.target.value })
-          }
-        />
-        <p className="note">{t("settings.thresholds.balance.hint")}</p>
-      </div>
-      <p className="note">{t("settings.thresholds.note")}</p>
-      </section>
-
-      <div className="subsection form-actions">
+      <div className="form-actions settings-actions">
         <button
           type="button"
           className="button-primary"
@@ -239,7 +240,7 @@ export default function SettingsScreen() {
         </p>
       ) : null}
 
-      <section className="subsection">
+      <section className="section-card settings-group">
       <h3>{t("settings.prototype.heading")}</h3>
       <p className="note">{t("settings.prototype.note")}</p>
       </section>

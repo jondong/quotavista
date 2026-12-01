@@ -27,7 +27,8 @@
     "10-29-p2-05-credential-rotation",
     "11-11-p2-06-live-evidence-docs",
     "12-01-p2-07-openrouter-desktop-reconciliation",
-    "12-01-p2-08-openrouter-connection-manual-refresh"
+    "12-01-p2-08-openrouter-connection-manual-refresh",
+    "12-02-desktop-ia-redesign"
   ],
   "parent": null,
   "relatedFiles": [],

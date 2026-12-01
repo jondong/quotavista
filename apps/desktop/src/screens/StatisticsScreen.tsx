@@ -172,7 +172,7 @@ function LaneChart({
       >
         {lane.points.map((point, index) => {
           const value = values[index];
-          const height = value === null ? 0 : Number((BigInt(value) * 180n) / maxBig);
+          const height = value === null || maxBig === 0n ? 0 : Number((BigInt(value) * 180n) / maxBig);
           return (
             <g key={`${lane.zone}-${pointLabel(point)}`}>
               <rect
@@ -260,13 +260,18 @@ function PlanTable({ stats }: { stats: StatisticsDto }) {
   );
 }
 
+function validRange(range: { start: string; end: string }, today: string): boolean {
+  return Boolean(range.start && range.end && range.start <= range.end && range.end <= today);
+}
+
 export default function StatisticsScreen() {
   const { t, formatDateTime } = useI18n();
   const [preset, setPreset] = useState<Preset>("last7");
   const [customStart, setCustomStart] = useState<string>(() => addDays(todayUtc(), -6));
   const [customEnd, setCustomEnd] = useState<string>(todayUtc);
   const [grain, setGrain] = useState<Grain>("day");
-  const [stats, setStats] = useState<StatisticsDto | null>(null);
+  const [result, setResult] = useState<{ stats: StatisticsDto; range: { start: string; end: string }; grain: Grain } | null>(null);
+  const [pending, setPending] = useState(true);
   const [failed, setFailed] = useState(false);
   const readGeneration = useRef(0);
 
@@ -279,7 +284,13 @@ export default function StatisticsScreen() {
         start: customStart,
         end: customEnd,
       };
-      if (!range.start || !range.end) return;
+      if (!validRange(range, today)) {
+        setPending(false);
+        setFailed(false);
+        return;
+      }
+      setPending(true);
+      setFailed(false);
       try {
         const next = await ipc.queryStatistics({
           start_date: range.start,
@@ -290,19 +301,22 @@ export default function StatisticsScreen() {
         if (!alive || generation !== readGeneration.current) return;
         if (isObsoleteResponse(next.data_revision, revisionTracker.observed())) return;
         revisionTracker.observe(next.data_revision);
-        setStats(next);
+        setResult({ stats: next, range, grain });
         setFailed(false);
       } catch {
         // Keep the last successful view; the note explains the failure.
         if (alive && generation === readGeneration.current) setFailed(true);
+      } finally {
+        if (alive && generation === readGeneration.current) setPending(false);
       }
     };
     let unsubscribe: (() => Promise<void>) | undefined;
     void subscribeToChanges(revisionTracker, () => {
       void load();
     }).then((release) => {
-      unsubscribe = release;
-    });
+      if (alive) unsubscribe = release;
+      else void release();
+    }).catch(() => { /* The initial read does not require events. */ });
     void load();
     return () => {
       alive = false;
@@ -312,101 +326,83 @@ export default function StatisticsScreen() {
 
   const today = todayUtc();
   const range = presetRange(preset, today) ?? { start: customStart, end: customEnd };
-  const grainLabel = t(
-    grain === "day" ? "statistics.grain.day" : "statistics.grain.week",
-  );
+  const invalid = !validRange(range, today);
+  const stats = result?.stats;
+  const grainLabel = t(result?.grain === "week" ? "statistics.grain.week" : "statistics.grain.day");
+  const total = stats?.totals.find((metric) => metric.metric_id === "recorded_tokens");
+  const hasUsage = total?.value != null || stats?.series.some((point) => pointValue(point) !== null);
+  const hasGaps = stats?.coverage.some((entry) => entry.status !== "complete") ||
+    stats?.series.some((point) => point.coverage.some((entry) => entry.status !== "complete")) ||
+    Boolean(stats?.excluded_scopes.length);
 
   return (
-    <section className="panel">
-      <h2>{t("nav.statistics")}</h2>
+    <section className="panel workspace-page" aria-labelledby="activity-heading">
+      <div className="page-heading">
+        <div><h2 id="activity-heading">{t("nav.statistics")}</h2><p className="note">{t("activity.intro")}</p></div>
+      </div>
       <div className="statistics-controls">
-        <label htmlFor="statistics-preset">{t("statistics.filter.range")}</label>
-        <select
-          id="statistics-preset"
-          value={preset}
-          onChange={(event) => setPreset(event.target.value as Preset)}
-        >
-          {PRESETS.map((key) => (
-            <option key={key} value={key}>
-              {t(PRESET_LABELS[key])}
-            </option>
-          ))}
-        </select>
+        <div className="filter-field">
+          <label htmlFor="statistics-preset">{t("statistics.filter.range")}</label>
+          <select id="statistics-preset" value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
+            {PRESETS.map((key) => <option key={key} value={key}>{t(PRESET_LABELS[key])}</option>)}
+          </select>
+        </div>
         {preset === "custom" ? (
           <>
-            <label htmlFor="statistics-custom-start">{t("statistics.filter.customStart")}</label>
-            <input
-              id="statistics-custom-start"
-              type="date"
-              value={customStart}
-              max={today}
-              onChange={(event) => setCustomStart(event.target.value)}
-            />
-            <label htmlFor="statistics-custom-end">{t("statistics.filter.customEnd")}</label>
-            <input
-              id="statistics-custom-end"
-              type="date"
-              value={customEnd}
-              max={today}
-              onChange={(event) => setCustomEnd(event.target.value)}
-            />
+            <div className="filter-field">
+              <label htmlFor="statistics-custom-start">{t("statistics.filter.customStart")}</label>
+              <input id="statistics-custom-start" type="date" value={customStart} max={today} onChange={(event) => setCustomStart(event.target.value)} />
+            </div>
+            <div className="filter-field">
+              <label htmlFor="statistics-custom-end">{t("statistics.filter.customEnd")}</label>
+              <input id="statistics-custom-end" type="date" value={customEnd} max={today} onChange={(event) => setCustomEnd(event.target.value)} />
+            </div>
           </>
         ) : null}
-        <label htmlFor="statistics-grain">{t("statistics.filter.grain")}</label>
-        <select
-          id="statistics-grain"
-          value={grain}
-          onChange={(event) => setGrain(event.target.value as Grain)}
-        >
-          <option value="day">{t("statistics.grain.day")}</option>
-          <option value="week">{t("statistics.grain.week")}</option>
-        </select>
+        <div className="filter-field">
+          <label htmlFor="statistics-grain">{t("statistics.filter.grain")}</label>
+          <select id="statistics-grain" value={grain} onChange={(event) => setGrain(event.target.value as Grain)}>
+            <option value="day">{t("statistics.grain.day")}</option>
+            <option value="week">{t("statistics.grain.week")}</option>
+          </select>
+        </div>
       </div>
-
-      {!stats ? (
-        failed ? (
-          <p role="alert" className="error">{t("statistics.error.queryFailed")}</p>
-        ) : (
-          <p className="note">{t("common.loading")}</p>
-        )
-      ) : (
-        <>
-          {failed ? <p role="alert" className="error">{t("statistics.error.queryFailed")}</p> : null}
-          <p className="note">
-            {t("statistics.range.summary", {
-              start: range.start,
-              end: range.end,
-              zone: stats.reporting_zone,
-              grain: grainLabel,
-            })}
-          </p>
-          <p className="note">
-            {t("statistics.range.asOf", {
-              instant: formatDateTime(new Date(stats.as_of), REPORTING_ZONE),
-            })}
-            {stats.provisional ? ` ${t("statistics.range.provisional")}` : ""}
-          </p>
-          <section className="subsection">
-            <h3>{t("statistics.total.recordedTokens")}</h3>
-            <p className="statistics-total">
-              {stats.totals
-                .filter((metric) => metric.metric_id === "recorded_tokens")
-                .map((metric) => <MetricValue key={metric.metric_id} metric={metric} />)}
+      {invalid ? <p role="status" className="error">{t("activity.range.invalid")}</p> : null}
+      {failed ? <p role="alert" className="error">{t("statistics.error.queryFailed")}</p> : null}
+      {pending && !invalid ? <p role="status" className="note">{t("activity.loading")}</p> : null}
+      {result && stats ? (
+        <div className="activity-results">
+          <div className="activity-range">
+            <p className="note">{t("statistics.range.summary", { start: result.range.start, end: result.range.end, zone: stats.reporting_zone, grain: grainLabel })}</p>
+            <p className="note">
+              {t("statistics.range.asOf", { instant: formatDateTime(new Date(stats.as_of), REPORTING_ZONE) })}
+              {stats.provisional ? " " + t("statistics.range.provisional") : ""}
             </p>
-          </section>
+          </div>
+          {hasGaps ? <p className="coverage-note">{t(hasUsage ? "activity.coverage.partial" : "activity.coverage.missing")}</p> : null}
+          {hasUsage && total ? (
+            <section className="section-card activity-total">
+              <h3 className="section-label">{t("statistics.total.recordedTokens")}</h3>
+              <p className="statistics-total"><MetricValue metric={total} /></p>
+            </section>
+          ) : !hasUsage ? (
+            <div className="empty workspace-empty">
+              <h3>{t("activity.empty.title")}</h3><p className="note">{t("activity.empty.body")}</p>
+            </div>
+          ) : null}
           {[...stats.series.reduce<Map<string, StatisticsPoint[]>>((lanes, point) => {
             const lane = lanes.get(point.zone) ?? [];
             lane.push(point);
             lanes.set(point.zone, lane);
             return lanes;
           }, new Map())].map(([zone, points], index) => (
-            <section key={zone} className="statistics-lane subsection">
+            <section key={zone} className="statistics-lane section-card">
               <h3>{t("statistics.series.zoneLane", { zone })}</h3>
               <LaneChart lane={{ zone, points }} laneIndex={index} grainLabel={grainLabel} />
             </section>
           ))}
           {stats.excluded_scopes.length > 0 ? (
-            <section className="subsection">
+            <section className="section-card">
               <h3>{t("statistics.excluded.heading")}</h3>
               <ul>
                 {stats.excluded_scopes.map((excluded) => (
@@ -422,12 +418,11 @@ export default function StatisticsScreen() {
               </ul>
             </section>
           ) : null}
-          <section className="subsection">
-            <h3>{t("statistics.plans.heading")}</h3>
-            <PlanTable stats={stats} />
-          </section>
-        </>
-      )}
+          {stats.plans.length > 0 ? (
+            <section className="section-card"><h3>{t("statistics.plans.heading")}</h3><PlanTable stats={stats} /></section>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

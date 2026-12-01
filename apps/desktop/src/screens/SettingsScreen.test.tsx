@@ -401,7 +401,7 @@ describe("settings screen", () => {
     renderScreen();
     expect(await screen.findByDisplayValue("UTC")).not.toBeNull();
     expect(
-      screen.getByText(/Managed-backup deletion guarantees remain explicitly pending/u),
+      screen.getByText(/Managed-backup deletion guarantees are not verified/u),
     ).not.toBeNull();
   });
 

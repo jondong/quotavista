@@ -155,7 +155,7 @@ describe("connections screen", () => {
   });
 
 
-  it("renders the connection list over IPC with lifecycle and revision", async () => {
+  it("renders the connection list over IPC with its provider and lifecycle", async () => {
     route();
     render(
       <I18nProvider>
@@ -163,10 +163,9 @@ describe("connections screen", () => {
       </I18nProvider>,
     );
     expect(await screen.findByText("Work Kimi account")).not.toBeNull();
-    const row = screen.getByRole("row", { name: /Work Kimi account/u });
+    const row = screen.getByRole("article", { name: /Work Kimi account/u });
     expect(within(row).getByText("Kimi")).not.toBeNull();
     expect(within(row).getByText("Active")).not.toBeNull();
-    expect(within(row).getByText("3")).not.toBeNull();
   });
 
   it("submits an add with the typed fields and clears the secret after success", async () => {
@@ -513,8 +512,7 @@ describe("connections screen", () => {
       expect((document.getElementById("add-secret") as HTMLInputElement).value).toBe("");
     });
     expect(window.localStorage.setItem).not.toHaveBeenCalled();
-    // The table itself keeps rendering localized labels.
-    expect(within(screen.getByRole("table")).getByText("服务商")).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "服务商连接" })).not.toBeNull();
   });
 
   it("refreshes only the selected OpenRouter connection and exposes no Kimi action", async () => {
@@ -539,9 +537,9 @@ describe("connections screen", () => {
       </I18nProvider>,
     );
 
-    const kimiRow = await screen.findByRole("row", { name: /Work Kimi account/u });
+    const kimiRow = await screen.findByRole("article", { name: /Work Kimi account/u });
     expect(within(kimiRow).queryByRole("button", { name: "Refresh now" })).toBeNull();
-    const openrouterRow = screen.getByRole("row", { name: /Work OpenRouter/u });
+    const openrouterRow = screen.getByRole("article", { name: /Work OpenRouter/u });
     fireEvent.click(within(openrouterRow).getByRole("button", { name: "Refresh now" }));
 
     expect(await within(openrouterRow).findByText("Refresh completed successfully.")).not.toBeNull();
@@ -1026,7 +1024,7 @@ describe("connections screen", () => {
       config_revision: "12",
       datasets: [
         {
-          dataset_id: "openrouter-balance",
+          dataset_id: "prepaid-credits",
           health: "success",
           last_success_at: "2026-11-30T10:00:00Z",
           error: null,
@@ -1053,14 +1051,13 @@ describe("connections screen", () => {
       </I18nProvider>,
     );
 
-    const row = await screen.findByRole("row", { name: /Previously confirmed OpenRouter/u });
+    const row = await screen.findByRole("article", { name: /Previously confirmed OpenRouter/u });
     fireEvent.click(within(row).getByRole("button", { name: "Refresh now" }));
     expect(await within(row).findByText("The action failed.")).not.toBeNull();
     expect(within(row).getByText("Previously confirmed OpenRouter")).not.toBeNull();
-    expect(within(row).getByText("12")).not.toBeNull();
     expect(
-      within(row).getByText(/Last successful refresh: 2026-11-30T10:00:00Z/u),
-    ).not.toBeNull();
+      within(row).getByText(/Last successful refresh:/u).querySelector("time")?.dateTime,
+    ).toBe("2026-11-30T10:00:00Z");
 
     fireEvent.click(within(row).getByRole("button", { name: "Refresh now" }));
     expect(await within(row).findByText("Refresh completed successfully.")).not.toBeNull();
