@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { revisionTracker } from "../ipc";
-import StatisticsScreen from "./StatisticsScreen";
+import StatisticsScreen, { formatCompactAxis } from "./StatisticsScreen";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -334,5 +334,34 @@ describe("StatisticsScreen", () => {
     const svg = document.querySelector(".statistics-chart svg")!;
     fireEvent.mouseLeave(svg);
     expect(document.querySelector(".chart-readout-active")).toBeNull();
+  });
+
+  it("rounds compact Y-axis ticks half-up to the nearest tenth and normalizes unit-carry rollovers", async () => {
+    expect(formatCompactAxis(999n)).toBe("999");
+    expect(formatCompactAxis(1_000n)).toBe("1K");
+    expect(formatCompactAxis(1_249n)).toBe("1.2K");
+    expect(formatCompactAxis(1_250n)).toBe("1.3K");
+    expect(formatCompactAxis(642_133n)).toBe("642.1K");
+    expect(formatCompactAxis(999_949n)).toBe("999.9K");
+    expect(formatCompactAxis(999_950n)).toBe("1M");
+    expect(formatCompactAxis(1_284_267n)).toBe("1.3M");
+    expect(formatCompactAxis(999_999_999n)).toBe("1B");
+    expect(formatCompactAxis(999_950_000_000n)).toBe("1T");
+
+    fixture = statisticsData({
+      totals: [
+        metric({
+          value: "1284267",
+          availability: "available",
+          freshness: "current",
+          reason: null,
+        }),
+      ],
+      series: [point("1284267", "2026-10-15T00:00:00Z", "2026-10-16T00:00:00Z")],
+    });
+    renderScreen();
+    await screen.findByText("1,284,267");
+    const yLabels = [...document.querySelectorAll(".chart-y-label")].map((el) => el.textContent);
+    expect(yLabels).toEqual(["1.3M", "642.1K"]);
   });
 });
