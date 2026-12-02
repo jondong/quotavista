@@ -140,24 +140,33 @@ function pointLabel(point: StatisticsPoint): string {
 }
 
 /**
- * Compact BigInt axis tick label for chart scale ticks only (e.g. 1.2T, 617B,
- * 12.5K). Totals, interactive hover readouts, and accessible captions always
- * display the exact unrounded backend value.
+ * Compact BigInt axis tick label for chart scale ticks only (e.g. 1.3M, 642.1K,
+ * 1B). Rounds half-up to the nearest tenth and normalizes unit-carry rollovers
+ * (e.g. 999,950 -> 1M). Totals, interactive hover readouts, and accessible
+ * captions always display the exact unrounded backend value.
  */
-function formatCompactAxis(value: bigint): string {
+export function formatCompactAxis(value: bigint): string {
+  if (value < 1_000n) return value.toString();
   const units: ReadonlyArray<{ threshold: bigint; suffix: string }> = [
-    { threshold: 1_000_000_000_000n, suffix: "T" },
-    { threshold: 1_000_000_000n, suffix: "B" },
-    { threshold: 1_000_000n, suffix: "M" },
     { threshold: 1_000n, suffix: "K" },
+    { threshold: 1_000_000n, suffix: "M" },
+    { threshold: 1_000_000_000n, suffix: "B" },
+    { threshold: 1_000_000_000_000n, suffix: "T" },
   ];
-  for (const { threshold, suffix } of units) {
-    if (value >= threshold) {
-      const scaled = (value * 10n) / threshold;
-      const whole = scaled / 10n;
-      const frac = scaled % 10n;
-      return frac === 0n ? `${whole}${suffix}` : `${whole}.${frac}${suffix}`;
+  let unitIndex = 0;
+  while (unitIndex + 1 < units.length && value >= units[unitIndex + 1].threshold) {
+    unitIndex += 1;
+  }
+  while (unitIndex < units.length) {
+    const { threshold, suffix } = units[unitIndex];
+    const roundedTenths = (value * 10n + threshold / 2n) / threshold;
+    if (roundedTenths >= 10_000n && unitIndex + 1 < units.length) {
+      unitIndex += 1;
+      continue;
     }
+    const whole = roundedTenths / 10n;
+    const frac = roundedTenths % 10n;
+    return frac === 0n ? `${whole}${suffix}` : `${whole}.${frac}${suffix}`;
   }
   return value.toString();
 }
