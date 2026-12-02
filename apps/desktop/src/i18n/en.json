@@ -12,7 +12,7 @@
   "common.value.unknown": "unknown",
   "common.value.unavailable": "unavailable",
   "common.value.unsupported": "not supported by this source",
-  "common.freshness.stale": "stale",
+  "common.freshness.stale": "Stale",
   "overview.heading": "Overview",
   "overview.scope.heading": "Scope {scope}",
   "overview.scope.plan": "Plan / dataset: {plan}",
@@ -285,5 +285,11 @@
   "overview.metric.totalCreditUsage": "Total account credit usage",
   "overview.capacity.scope": "Scope: {scope}",
   "overview.details.otherMetrics": "Readings by scope",
-  "overview.attention.shortfall": "Nothing remaining in this reading. Check the provider before relying on it."
+  "overview.attention.shortfall": "Nothing remaining in this reading. Check the provider before relying on it.",
+  "overview.attention.allClear": "All clear",
+  "app.demoTag": "Demo",
+  "statistics.chart.legendComplete": "Complete",
+  "statistics.chart.legendPartial": "Partial",
+  "statistics.chart.legendUnavailable": "Unavailable",
+  "statistics.chart.hoverHint": "Hover or focus a bar for exact values"
 }

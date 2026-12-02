@@ -321,4 +321,18 @@ describe("StatisticsScreen", () => {
     expect(start.value).toBe("2026-10-01");
     expect(end.value).toBe("2026-10-05");
   });
+
+  it("displays exact unrounded values on chart bar hover without fabricating a zero Y-axis tick", async () => {
+    renderScreen();
+    await screen.findByText("2,469,135,780,247");
+    const slots = document.querySelectorAll(".chart-slot");
+    expect(slots.length).toBe(2);
+    fireEvent.mouseEnter(slots[0]);
+    const readout = document.querySelector(".chart-readout-active");
+    expect(readout?.textContent).toContain("2026-10-15");
+    expect(readout?.textContent).toContain("1,234,567,890,123");
+    const svg = document.querySelector(".statistics-chart svg")!;
+    fireEvent.mouseLeave(svg);
+    expect(document.querySelector(".chart-readout-active")).toBeNull();
+  });
 });

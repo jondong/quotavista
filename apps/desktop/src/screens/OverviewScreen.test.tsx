@@ -298,4 +298,108 @@ describe("OverviewScreen", () => {
     expect(screen.getByText(tokens, { selector: "dt" }).nextElementSibling?.textContent).toContain("1,284,267");
     expect(screen.queryByText("recorded_tokens")).toBeNull();
   });
+
+  it("renders a quota progress bar only for numeric ratios and capitalizes Stale status", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const original = overviewEnvelope("1");
+    const quota = {
+      metric_id: "quota_remaining",
+      scope_id: "fixture-kimi-scope",
+      product_id: "shared-pool",
+      unit: { kind: "ratio" },
+      value: "0.70",
+      availability: "available",
+      provenance: "synthetic",
+      observed_at: "2026-10-21T09:00:00Z",
+      source_as_of: null,
+      freshness: "stale",
+      query_kind: "unvalidated",
+      alert_eligible: false,
+      period: null,
+      reason: null,
+    };
+    vi.mocked(invoke).mockImplementation(
+      routeByCommand((command) =>
+        command === "get_overview"
+          ? { ...original, data: { ...original.data, data: { ...original.data.data, metrics: [quota] } } }
+          : {
+              ...connectionsEnvelope("1"),
+              data: {
+                command: "list_connections",
+                data: {
+                  data_revision: "1",
+                  connections: [
+                    { connection_id: "kimi", alias: "Example Kimi", provider: "kimi", lifecycle: "active", datasets: [] },
+                  ],
+                },
+              },
+            },
+      ),
+    );
+    renderScreen();
+    const quotaCard = (await screen.findByRole("heading", { name: "Membership quota remaining" })).closest("article");
+    const fill = quotaCard?.querySelector(".quota-meter-fill") as HTMLElement | null;
+    expect(fill).not.toBeNull();
+    expect(fill?.style.width).toBe("70%");
+    expect(fill?.getAttribute("data-tone")).toBe("healthy");
+    expect(quotaCard?.querySelector(".status-pill")?.textContent).toBe("Stale");
+
+    // Unavailable OpenRouter balance never fabricates a progress bar.
+    const balanceCard = screen.getByRole("heading", { name: "Account balance" }).closest("article");
+    expect(balanceCard?.querySelector(".quota-meter")).toBeNull();
+  });
+
+  it("uses warning tone on low quota and shows All clear when no attention items exist", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const original = overviewEnvelope("1");
+    const balance = {
+      metric_id: "remaining",
+      scope_id: "fixture-or-scope",
+      product_id: "prepaid-credits",
+      unit: { kind: "money", currency: "USD" },
+      value: "25.00",
+      availability: "available",
+      provenance: "synthetic",
+      observed_at: "2026-10-21T09:00:00Z",
+      source_as_of: null,
+      freshness: "current",
+      query_kind: "unvalidated",
+      alert_eligible: false,
+      period: null,
+      reason: null,
+    };
+    const lowQuota = {
+      ...balance,
+      metric_id: "quota_remaining",
+      scope_id: "fixture-kimi-scope",
+      product_id: "shared-pool",
+      unit: { kind: "ratio" },
+      value: "0.15",
+    };
+    vi.mocked(invoke).mockImplementation(
+      routeByCommand((command) =>
+        command === "get_overview"
+          ? { ...original, data: { ...original.data, data: { ...original.data.data, metrics: [balance, lowQuota] } } }
+          : {
+              ...connectionsEnvelope("1"),
+              data: {
+                command: "list_connections",
+                data: {
+                  data_revision: "1",
+                  connections: [
+                    { connection_id: "or", alias: "OR", provider: "openrouter", lifecycle: "active", datasets: [] },
+                    { connection_id: "kimi", alias: "Kimi", provider: "kimi", lifecycle: "active", datasets: [] },
+                  ],
+                },
+              },
+            },
+      ),
+    );
+    renderScreen();
+    const quotaCard = (await screen.findByRole("heading", { name: "Membership quota remaining" })).closest("article");
+    const fill = quotaCard?.querySelector(".quota-meter-fill") as HTMLElement | null;
+    expect(fill?.style.width).toBe("15%");
+    expect(fill?.getAttribute("data-tone")).toBe("warning");
+    expect(screen.getByText("All clear")).not.toBeNull();
+  });
 });

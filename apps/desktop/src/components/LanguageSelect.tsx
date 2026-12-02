@@ -9,13 +9,19 @@ export const LOCALE_LABEL_KEYS: Record<Locale, MessageKey> = {
  * Language selector shared by the header and Settings. Switching is immediate
  * in memory and persisted through the versioned `ui_locale` setting.
  */
-export default function LanguageSelect({ idPrefix }: { idPrefix: string }) {
+export default function LanguageSelect({
+  idPrefix,
+  hideLabel = false,
+}: {
+  idPrefix: string;
+  hideLabel?: boolean;
+}) {
   const { t, locale } = useI18n();
   const { selectLocale } = useSettings();
   const id = `${idPrefix}-language`;
   return (
     <>
-      <label htmlFor={id}>{t("settings.language.label")}</label>
+      {hideLabel ? null : <label htmlFor={id}>{t("settings.language.label")}</label>}
       <select
         id={id}
         value={locale}

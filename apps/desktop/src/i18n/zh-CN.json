@@ -285,5 +285,11 @@
   "overview.metric.totalCreditUsage": "账户累计额度使用量",
   "overview.capacity.scope": "范围：{scope}",
   "overview.details.otherMetrics": "按范围查看读数",
-  "overview.attention.shortfall": "此读数显示无剩余额度，请向服务商核实。"
+  "overview.attention.shortfall": "此读数显示无剩余额度，请向服务商核实。",
+  "overview.attention.allClear": "一切正常",
+  "app.demoTag": "演示",
+  "statistics.chart.legendComplete": "完整",
+  "statistics.chart.legendPartial": "部分覆盖",
+  "statistics.chart.legendUnavailable": "不可用",
+  "statistics.chart.hoverHint": "悬停或聚焦柱状条查看精确数值"
 }
