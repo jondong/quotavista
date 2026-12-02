@@ -522,4 +522,15 @@ describe("bilingual shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     expect(await screen.findByText(/未保存到设置/u)).not.toBeNull();
   });
+
+  it("moves programmatic focus to main landmark on sidebar navigation while keeping sidebar tools visible", async () => {
+    setNavigatorLanguages(["en-US"]);
+    render(<App />);
+    await screen.findByRole("heading", { name: "Overview" });
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    const main = document.getElementById("main-content");
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(headerLanguageSelect()).not.toBeNull();
+    expect(screen.getByText(/Prototype demo/i)).not.toBeNull();
+  });
 });

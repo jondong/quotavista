@@ -7,8 +7,18 @@ import {
   subscribeToChanges,
 } from "../ipc";
 import { useI18n, type MessageKey } from "../i18n";
-import type { ConnectionList, CredentialKind, ErrorCode, OperationDto, Provider, StorageMode } from "../generated/contracts";
+import type {
+  ConnectionList,
+  CredentialKind,
+  ErrorCode,
+  LifecycleDto,
+  OperationDto,
+  Provider,
+  QueryHealthDto,
+  StorageMode,
+} from "../generated/contracts";
 import { DATASET_HEALTH_LABELS, LIFECYCLE_LABELS, PROVIDER_LABELS } from "../components/connectionLabels";
+
 const OPERATION_STATE_LABELS: Record<OperationDto["state"], MessageKey> = {
   pending: "connections.operation.state.pending",
   running: "connections.operation.state.running",
@@ -42,6 +52,39 @@ const ERROR_MESSAGES: Partial<Record<ErrorCode, MessageKey>> = {
   storage_error: "connections.error.storageError",
   unsupported_in_phase_one: "connections.error.unsupported",
 };
+
+function lifecycleTone(lifecycle: LifecycleDto): "success" | "warning" | "danger" | "neutral" {
+  switch (lifecycle) {
+    case "active":
+      return "success";
+    case "needs_credentials":
+      return "warning";
+    case "deletion_pending":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+function datasetHealthTone(health: QueryHealthDto): "success" | "accent" | "warning" | "danger" | "neutral" {
+  switch (health) {
+    case "success":
+      return "success";
+    case "running":
+      return "accent";
+    case "offline":
+    case "timeout":
+    case "rate_limited":
+      return "warning";
+    case "authentication_required":
+    case "permission_required":
+    case "invalid_response":
+    case "local_storage_error":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
 
 function errorMessage(error: unknown, t: (key: MessageKey) => string): string {
   if (isIpcError(error)) {
@@ -140,7 +183,7 @@ function OperationStatus({ operation }: { operation: OperationDto }) {
   const { t } = useI18n();
   const hint = NEXT_ACTION_HINTS[operation.next_action];
   return (
-    <div className="subsection operation-status" data-state={operation.state}>
+    <div className="operation-status" data-state={operation.state}>
       <h4>{t("connections.operation.heading")}</h4>
       <p>
         {t(OPERATION_KIND_LABELS[operation.kind])} —{" "}
@@ -153,6 +196,7 @@ function OperationStatus({ operation }: { operation: OperationDto }) {
     </div>
   );
 }
+
 type RefreshStatus =
   | { readonly kind: "submitting" }
   | { readonly kind: "operation"; readonly operation: OperationDto }
@@ -161,34 +205,51 @@ type RefreshStatus =
 function RefreshOperationStatus({ status }: { status: RefreshStatus }) {
   const { t } = useI18n();
   if (status.kind === "submitting") {
-    return <p role="status" className="note">{t("connections.refresh.submitting")}</p>;
+    return (
+      <p role="status" className="refresh-chip">
+        {t("connections.refresh.submitting")}
+      </p>
+    );
   }
   if (status.kind === "error") {
-    return <p role="alert" className="note">{status.message}</p>;
+    return (
+      <p role="alert" className="refresh-chip" data-tone="danger">
+        {status.message}
+      </p>
+    );
   }
 
   const { operation } = status;
   const errorKey = operation.error ? ERROR_MESSAGES[operation.error.code] : undefined;
   const nextActionHint = NEXT_ACTION_HINTS[operation.next_action];
   if (operation.state === "succeeded") {
-    return <p role="status" className="note">{t("connections.refresh.succeeded")}</p>;
+    return (
+      <p role="status" className="refresh-chip" data-tone="success">
+        {t("connections.refresh.succeeded")}
+      </p>
+    );
   }
   if (operation.state === "failed" || operation.state === "cancelled") {
     return (
-      <p role="alert" className="note">
+      <p role="alert" className="refresh-chip" data-tone="danger">
         {errorKey ? t(errorKey) : t("connections.refresh.failed")}
-        {nextActionHint
-          ? ` ${t(nextActionHint)}`
-          : ""}
+        {nextActionHint ? ` ${t(nextActionHint)}` : ""}
       </p>
     );
   }
   if (operation.error?.code === "rate_limited" && operation.retry_at) {
-    return <p role="status" className="note">{t("connections.refresh.cooldown")}</p>;
+    return (
+      <p role="status" className="refresh-chip" data-tone="warning">
+        {t("connections.refresh.cooldown")}
+      </p>
+    );
   }
-  return <p role="status" className="note">{t("connections.refresh.queued")}</p>;
+  return (
+    <p role="status" className="refresh-chip">
+      {t("connections.refresh.queued")}
+    </p>
+  );
 }
-
 
 const EMPTY_DRAFT: CredentialDraft = {
   credential_kind: "api_key",
@@ -200,8 +261,8 @@ const DATASET_LABELS: Record<string, MessageKey> = {
   "prepaid-credits": "connections.dataset.prepaidCredits",
   "key-budget": "connections.dataset.keyBudget",
   "shared-pool": "connections.dataset.sharedPool",
-  "topups": "connections.dataset.topups",
-  "activity": "connections.dataset.activity",
+  topups: "connections.dataset.topups",
+  activity: "connections.dataset.activity",
 };
 
 export default function ConnectionsScreen({ focusConnect = false }: { focusConnect?: boolean }) {
@@ -530,7 +591,6 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
     }
   };
 
-
   const submitAdd = async (): Promise<void> => {
     const alias = addAlias.trim();
     if (!alias || addBusy) return;
@@ -581,9 +641,20 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
     return (
       <section className="panel workspace-page" aria-labelledby="connections-heading">
         <div className="page-heading">
-          <div><h2 id="connections-heading">{t("connections.heading")}</h2><p className="note">{t("connections.intro")}</p></div>
+          <div>
+            <h2 id="connections-heading">{t("connections.heading")}</h2>
+            <p className="note">{t("connections.intro")}</p>
+          </div>
         </div>
-        {failed ? <p role="alert" className="error">{t("common.error")}</p> : <p role="status" className="empty">{t("common.loading")}</p>}
+        {failed ? (
+          <p role="alert" className="error">
+            {t("common.error")}
+          </p>
+        ) : (
+          <p role="status" className="empty">
+            {t("common.loading")}
+          </p>
+        )}
       </section>
     );
   }
@@ -595,173 +666,259 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
           <h2 id="connections-heading">{t("connections.heading")}</h2>
           <p className="note">{t("connections.intro")}</p>
         </div>
-        {connections.connections.length ? <button type="button" onClick={() => addHeading.current?.focus()}>{t("connections.action.setup")} <span aria-hidden="true">↓</span></button> : null}
+        {connections.connections.length ? (
+          <button type="button" onClick={() => addHeading.current?.focus()}>
+            {t("connections.action.setup")}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M8 3.5v9M4.5 9L8 12.5L11.5 9" />
+            </svg>
+          </button>
+        ) : null}
       </div>
-      {failed ? <p role="alert" className="error">{t("connections.error.lastGood")}</p> : null}
+
+      {failed ? (
+        <p role="alert" className="error">
+          {t("connections.error.lastGood")}
+        </p>
+      ) : null}
+
       <h3 className="section-label">{t("connections.list.activeHeading")}</h3>
+
       {connections.connections.length === 0 ? (
         <p className="empty">{t("connections.list.empty")}</p>
       ) : (
         <div className="connection-stack">
           {connections.connections.map((connection) => (
-            <article className="connection-card" key={connection.connection_id} aria-labelledby={`connection-${connection.connection_id}`}>
+            <article
+              className="connection-card"
+              key={connection.connection_id}
+              aria-labelledby={`connection-${connection.connection_id}`}
+            >
               <div className="connection-header">
                 <div className="connection-identity">
-                  <p className="provider-label"><span aria-hidden="true" className="provider-mark">{connection.provider === "kimi" ? "K" : "OR"}</span>{t(PROVIDER_LABELS[connection.provider])}</p>
-                  <h4 id={`connection-${connection.connection_id}`}>{connection.alias}</h4>
-                  {renameFor === connection.connection_id ? (
-                    <span className="rename-editor">
-                      <label htmlFor={`rename-${connection.connection_id}`}>
-                        {t("connections.alias.renameLabel")}
-                      </label>
-                      <input
-                        id={`rename-${connection.connection_id}`}
-                        type="text"
-                        value={renameAlias}
-                        onChange={(event) => setRenameAlias(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const alias = renameAlias.trim();
-                          if (!alias) return;
-                          void runAction(() =>
-                            ipc.updateConnection({
-                              connection_id: connection.connection_id,
-                              expected_config_revision: connection.config_revision,
-                              alias,
-                            }),
-                          ).then(() => setRenameFor(null));
-                        }}
-                      >
-                        {t("common.action.save")}
-                      </button>
-                      <button type="button" onClick={() => setRenameFor(null)}>
-                        {t("common.action.cancel")}
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="button-quiet"
-                      onClick={() => {
-                        setRenameFor(connection.connection_id);
-                        setRenameAlias(connection.alias);
-                      }}
-                    >
-                      {t("connections.alias.rename")}
-                    </button>
-                  )}
+                  <span
+                    aria-hidden="true"
+                    className="provider-mark"
+                    data-provider={connection.provider}
+                  >
+                    {connection.provider === "kimi" ? "K" : "OR"}
+                  </span>
+                  <div className="connection-title-block">
+                    <div className="connection-title-row">
+                      <h4 id={`connection-${connection.connection_id}`}>{connection.alias}</h4>
+                      {renameFor === connection.connection_id ? (
+                        <span className="rename-editor">
+                          <label htmlFor={`rename-${connection.connection_id}`}>
+                            {t("connections.alias.renameLabel")}
+                          </label>
+                          <input
+                            id={`rename-${connection.connection_id}`}
+                            type="text"
+                            value={renameAlias}
+                            onChange={(event) => setRenameAlias(event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="button-primary"
+                            onClick={() => {
+                              const alias = renameAlias.trim();
+                              if (!alias) return;
+                              void runAction(() =>
+                                ipc.updateConnection({
+                                  connection_id: connection.connection_id,
+                                  expected_config_revision: connection.config_revision,
+                                  alias,
+                                }),
+                              ).then(() => setRenameFor(null));
+                            }}
+                          >
+                            {t("common.action.save")}
+                          </button>
+                          <button type="button" onClick={() => setRenameFor(null)}>
+                            {t("common.action.cancel")}
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button-quiet"
+                          onClick={() => {
+                            setRenameFor(connection.connection_id);
+                            setRenameAlias(connection.alias);
+                          }}
+                        >
+                          {t("connections.alias.rename")}
+                        </button>
+                      )}
+                    </div>
+                    <p className="provider-sub">{t(PROVIDER_LABELS[connection.provider])}</p>
+                  </div>
                 </div>
-                <span className="status-pill" data-tone={connection.lifecycle === "active" ? "neutral" : "warning"}>{t(LIFECYCLE_LABELS[connection.lifecycle])}</span>
+                <span className="status-pill" data-tone={lifecycleTone(connection.lifecycle)}>
+                  {t(LIFECYCLE_LABELS[connection.lifecycle])}
+                </span>
               </div>
-              <div className="connection-health">
+
+              {connection.datasets.length > 0 ||
+              connection.lifecycle === "needs_credentials" ||
+              connection.lifecycle === "deletion_pending" ? (
+                <div className="connection-health">
                   {connection.datasets.map((dataset) => (
                     <div className="dataset-row" key={dataset.dataset_id}>
-                      <strong>{t(DATASET_LABELS[dataset.dataset_id] ?? "connections.dataset.other")}</strong>
-                      <span>{t(DATASET_HEALTH_LABELS[dataset.health])}</span>
-                      <span className="note">{dataset.last_success_at ? (
-                        <>{t("connections.lastSuccess.label")}: <time dateTime={dataset.last_success_at}>{formatDateTime(new Date(dataset.last_success_at), "UTC")}</time></>
-                      ) : t("connections.lastSuccess.none")}</span>
+                      <span className="dataset-name">
+                        {t(DATASET_LABELS[dataset.dataset_id] ?? "connections.dataset.other")}
+                      </span>
+                      <span className="dataset-health-indicator">
+                        <span
+                          className="health-dot"
+                          data-tone={datasetHealthTone(dataset.health)}
+                          aria-hidden="true"
+                        />
+                        {t(DATASET_HEALTH_LABELS[dataset.health])}
+                      </span>
+                      <span className="note dataset-timestamp">
+                        {dataset.last_success_at ? (
+                          <>
+                            {t("connections.lastSuccess.label")}:{" "}
+                            <time dateTime={dataset.last_success_at}>
+                              {formatDateTime(new Date(dataset.last_success_at), "UTC")}
+                            </time>
+                          </>
+                        ) : (
+                          t("connections.lastSuccess.none")
+                        )}
+                      </span>
                     </div>
                   ))}
                   {connection.lifecycle === "needs_credentials" ? (
-                    <p className="note">{t("connections.needsCredentials.note")}</p>
+                    <p className="connection-lifecycle-note">
+                      {t("connections.needsCredentials.note")}
+                    </p>
                   ) : null}
                   {connection.lifecycle === "deletion_pending" ? (
-                    <p className="note">{t("connections.deletionPending.note")}</p>
+                    <p className="connection-lifecycle-note">
+                      {t("connections.deletionPending.note")}
+                    </p>
                   ) : null}
-              </div>
+                </div>
+              ) : null}
+
               <div className="connection-action-bar">
-                  {connection.provider === "openrouter" && connection.lifecycle === "active" ? (
-                    <div className="refresh-action">
-                      <button
-                        className="button-row-primary"
-                        type="button"
-                        disabled={attempts.current.get(connection.connection_id)?.busy ?? false}
-                        aria-busy={
-                          attempts.current.get(connection.connection_id)?.busy ?? false
-                        }
-                        onClick={() => {
-                          const attempt = attempts.current.get(connection.connection_id);
-                          void (attempt ? recheckRefresh(connection.connection_id) : submitRefresh(connection.connection_id));
-                        }}
-                      >
-                        {attempts.current.has(connection.connection_id)
-                          ? t("connections.action.checkRefresh")
-                          : t("connections.action.refresh")}
-                      </button>
-                      {refreshStatuses[connection.connection_id] ? (
-                        <RefreshOperationStatus
-                          status={refreshStatuses[connection.connection_id]}
-                        />
-                      ) : null}
-                    </div>
-                  ) : null}
-                  <div className="row-management" role="group" aria-label={t("connections.action.manageRow")}>
+                {connection.provider === "openrouter" && connection.lifecycle === "active" ? (
+                  <div className="refresh-action">
                     <button
+                      className="button-row-primary"
                       type="button"
-                      disabled={connection.lifecycle !== "active" && connection.lifecycle !== "needs_credentials"}
-                      onClick={() =>
-                        void runAction(() =>
-                          ipc.setConnectionEnabled({
-                            connection_id: connection.connection_id,
-                            expected_config_revision: connection.config_revision,
-                            enabled: false,
-                          }),
-                        )
-                      }
-                    >
-                      {t("connections.action.disable")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={connection.lifecycle !== "disabled"}
-                      onClick={() =>
-                        void runAction(() =>
-                          ipc.setConnectionEnabled({
-                            connection_id: connection.connection_id,
-                            expected_config_revision: connection.config_revision,
-                            enabled: true,
-                          }),
-                        )
-                      }
-                    >
-                      {t("connections.action.enable")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={connection.lifecycle === "pending_setup"}
+                      disabled={attempts.current.get(connection.connection_id)?.busy ?? false}
+                      aria-busy={attempts.current.get(connection.connection_id)?.busy ?? false}
                       onClick={() => {
-                        setRotateFor(
-                          rotateFor === connection.connection_id
-                            ? null
-                            : connection.connection_id,
-                        );
-                        setRotateDraft({ ...EMPTY_DRAFT, secret: "" });
+                        const attempt = attempts.current.get(connection.connection_id);
+                        void (attempt
+                          ? recheckRefresh(connection.connection_id)
+                          : submitRefresh(connection.connection_id));
                       }}
                     >
-                      {t("connections.action.rotate")}
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.65"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M13.25 8a5.25 5.25 0 1 1-1.35-3.5" />
+                        <path d="M13.25 2.75v2.75H10.5" />
+                      </svg>
+                      {attempts.current.has(connection.connection_id)
+                        ? t("connections.action.checkRefresh")
+                        : t("connections.action.refresh")}
                     </button>
-                    <button
-                      type="button"
-                      disabled={connection.lifecycle === "pending_setup"}
-                      onClick={() =>
-                        void runAction(() =>
-                          ipc.removeConnection({
-                            connection_id: connection.connection_id,
-                            expected_config_revision: connection.config_revision,
-                            deletion_intent: "credentials_history_and_managed_backups",
-                          }),
-                        )
-                      }
-                    >
-                      {connection.lifecycle === "deletion_pending"
-                        ? t("connections.action.remove.retry")
-                        : t("connections.action.remove")}
-                    </button>
+                    {refreshStatuses[connection.connection_id] ? (
+                      <RefreshOperationStatus status={refreshStatuses[connection.connection_id]} />
+                    ) : null}
                   </div>
+                ) : null}
+
+                <div
+                  className="row-management"
+                  role="group"
+                  aria-label={t("connections.action.manageRow")}
+                >
+                  <button
+                    type="button"
+                    disabled={
+                      connection.lifecycle !== "active" &&
+                      connection.lifecycle !== "needs_credentials"
+                    }
+                    onClick={() =>
+                      void runAction(() =>
+                        ipc.setConnectionEnabled({
+                          connection_id: connection.connection_id,
+                          expected_config_revision: connection.config_revision,
+                          enabled: false,
+                        }),
+                      )
+                    }
+                  >
+                    {t("connections.action.disable")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={connection.lifecycle !== "disabled"}
+                    onClick={() =>
+                      void runAction(() =>
+                        ipc.setConnectionEnabled({
+                          connection_id: connection.connection_id,
+                          expected_config_revision: connection.config_revision,
+                          enabled: true,
+                        }),
+                      )
+                    }
+                  >
+                    {t("connections.action.enable")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={connection.lifecycle === "pending_setup"}
+                    onClick={() => {
+                      setRotateFor(
+                        rotateFor === connection.connection_id ? null : connection.connection_id,
+                      );
+                      setRotateDraft({ ...EMPTY_DRAFT, secret: "" });
+                    }}
+                  >
+                    {t("connections.action.rotate")}
+                  </button>
+                  <button
+                    type="button"
+                    className="button-danger-ghost"
+                    disabled={connection.lifecycle === "pending_setup"}
+                    onClick={() =>
+                      void runAction(() =>
+                        ipc.removeConnection({
+                          connection_id: connection.connection_id,
+                          expected_config_revision: connection.config_revision,
+                          deletion_intent: "credentials_history_and_managed_backups",
+                        }),
+                      )
+                    }
+                  >
+                    {connection.lifecycle === "deletion_pending"
+                      ? t("connections.action.remove.retry")
+                      : t("connections.action.remove")}
+                  </button>
+                </div>
               </div>
+
               {rotateFor === connection.connection_id ? (
                 <form
                   className="section-card connection-form"
@@ -770,12 +927,16 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
                     void submitRotate(connection.connection_id, connection.config_revision);
                   }}
                 >
-                  <h4 tabIndex={-1} ref={rotateHeading}>{t("connections.rotate.heading")}</h4>
-                  <CredentialFields
-                    idPrefix={`rotate-${connection.connection_id}`}
-                    draft={rotateDraft}
-                    onChange={setRotateDraft}
-                  />
+                  <h4 tabIndex={-1} ref={rotateHeading}>
+                    {t("connections.rotate.heading")}
+                  </h4>
+                  <div className="form-grid">
+                    <CredentialFields
+                      idPrefix={`rotate-${connection.connection_id}`}
+                      draft={rotateDraft}
+                      onChange={setRotateDraft}
+                    />
+                  </div>
                   <div className="form-actions">
                     <button type="submit" className="button-primary" disabled={rotateBusy}>
                       {t("connections.rotate.submit")}
@@ -790,7 +951,7 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
       )}
 
       {lastError ? (
-        <div role="alert" className="subsection error">
+        <div role="alert" className="error">
           <h4>{t("connections.error.heading")}</h4>
           <p>{lastError}</p>
         </div>
@@ -806,7 +967,9 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
           void submitAdd();
         }}
       >
-        <h3 id="add-connection-heading" ref={addHeading} tabIndex={-1}>{t("connections.add.heading")}</h3>
+        <h3 id="add-connection-heading" ref={addHeading} tabIndex={-1}>
+          {t("connections.add.heading")}
+        </h3>
         <div className="form-grid">
           <div className="form-field">
             <label htmlFor="add-provider">{t("connections.add.provider")}</label>
@@ -841,5 +1004,4 @@ export default function ConnectionsScreen({ focusConnect = false }: { focusConne
       </form>
     </section>
   );
-
 }

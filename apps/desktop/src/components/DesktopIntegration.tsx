@@ -114,21 +114,46 @@ export default function DesktopIntegration() {
       ? notChecked
       : t(CAPABILITY_MESSAGE_KEYS[status.capabilities.notification]);
 
+  const trayTone =
+    status.capabilities === null
+      ? "neutral"
+      : status.capabilities.tray === "available"
+        ? "success"
+        : "warning";
+  const notificationTone =
+    status.capabilities === null
+      ? "neutral"
+      : status.capabilities.notification === "available"
+        ? "success"
+        : "warning";
+
   return (
     <footer className="desktop-integration" aria-labelledby="desktop-integration-heading">
-      <h2 className="desktop-integration-heading" id="desktop-integration-heading">
-        {t("desktop.heading")}
-      </h2>
-      <p className="desktop-integration-note note">{t("desktop.note")}</p>
+      <div className="desktop-integration-header">
+        <h2 className="desktop-integration-heading" id="desktop-integration-heading">
+          {t("desktop.heading")}
+        </h2>
+        <p className="desktop-integration-note note">{t("desktop.note")}</p>
+      </div>
 
       <dl className="desktop-integration-status">
         <div className="desktop-integration-row">
           <dt>{t("desktop.tray.label")}</dt>
-          <dd>{trayText}</dd>
+          <dd>
+            <span className="capability-value">
+              <span className="capability-dot" data-tone={trayTone} aria-hidden="true" />
+              <span>{trayText}</span>
+            </span>
+          </dd>
         </div>
         <div className="desktop-integration-row">
           <dt>{t("desktop.notification.label")}</dt>
-          <dd>{notificationText}</dd>
+          <dd>
+            <span className="capability-value">
+              <span className="capability-dot" data-tone={notificationTone} aria-hidden="true" />
+              <span>{notificationText}</span>
+            </span>
+          </dd>
         </div>
         {status.preview !== null && (
           <div className="desktop-integration-row">
